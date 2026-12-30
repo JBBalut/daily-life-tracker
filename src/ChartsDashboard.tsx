@@ -255,7 +255,10 @@ export default function ChartsDashboard() {
   const [propAcqDate, setPropAcqDate] = useState("");
   const [propAcqVal, setPropAcqVal] = useState("");
   const [propWorth, setPropWorth] = useState("");
-  const [budgets, setBudgets] = useState<Record<string, number>>({ Food: 4000, Transportation: 2000, Bills: 2500, Tech: 3000 });
+  const [propModalOpen, setPropModalOpen] = useState(false);
+  const [loanModalOpen, setLoanModalOpen] = useState(false);
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+  const [budgets, setBudgets] = useState<Record<string, number>>({});
   const [budgetCat, setBudgetCat] = useState("Food");
   const [budgetLimit, setBudgetLimit] = useState("");
 
@@ -768,6 +771,36 @@ export default function ChartsDashboard() {
         });
       }
       setSaveMsg(`Imported ${res.days.length} days from ${file.name}`);
+      if (supabase && session) {
+        const uid = session.user.id;
+        const rows = res.days.map((d) => ({
+          user_id: uid,
+          log_date: d.date,
+          sleep_mins: d.sleep,
+          sleep_in_min: d.sleepIn,
+          sleep_out_min: d.sleepOut,
+          weight_kg: d.weight,
+          outside_mins: d.outside,
+          work_mins: d.work,
+          mobile_mins: d.mobile,
+          pc_mins: d.pc,
+          gaming_mins: d.gaming,
+          shower: d.shower || 0,
+          defecate: d.defecate || 0,
+          cuomo: d.cuomo || 0,
+          alcohol: d.alcohol || 0,
+          shed: d.shed || 0,
+          steps: d.steps || 0,
+          app_minutes: d.appMinutes || {},
+          top_apps: d.topApps && d.topApps.length > 0 ? d.topApps : (d.topApp ? [d.topApp] : []),
+          highlight: d.highlight || "",
+          updated_at: new Date().toISOString(),
+        }));
+        for (let i = 0; i < rows.length; i += 100) {
+          await supabase.from("daily_life_tracker-daily_logs").upsert(rows.slice(i, i + 100), { onConflict: "user_id,log_date" });
+        }
+        setSaveMsg(`Imported & synced ${res.days.length} days to Supabase`);
+      }
       setSelectedDay(null);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : "Failed to parse file.");
@@ -781,13 +814,31 @@ export default function ChartsDashboard() {
     XLSX.writeFile(wb, "2026-daily-life-tracker-edited.xlsx");
   };
 
-  const resetToZero = () => {
+  const resetToZero = async () => {
     if (resetConfirmText !== "Delete Daily Life Tracker") return;
     setDaysData([]);
     setTransactions([]);
     setAccounts({});
+    setProperties([]);
+    setLoans([]);
+    setBudgets({});
+    setWatchList([]);
+    setPreds([]);
+    setTemplates([]);
     setSelectedDay(null);
     setDraft(emptyDay(activeDate));
+    if (supabase && session) {
+      const uid = session.user.id;
+      await Promise.all([
+        supabase.from("daily_life_tracker-daily_logs").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-transactions").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-media_items").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-predictions").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-properties").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-loans").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-budgets").delete().eq("user_id", uid),
+      ]);
+    }
     setSaveMsg("All data reset to zero.");
     setResetConfirmText("");
     setResetModalOpen(false);
@@ -1312,18 +1363,7 @@ export default function ChartsDashboard() {
                   <h3>Budget Tracker</h3>
                   <p className="sub">Set monthly spending limits per category.</p>
                 </div>
-                <div className="date-bar" style={{ flexWrap: "wrap" }}>
-                  <select value={budgetCat} onChange={(e) => setBudgetCat(e.target.value)} style={{ width: 150 }}>
-                    {tags.categories.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                  <input type="number" value={budgetLimit} onChange={(e) => setBudgetLimit(e.target.value)} placeholder="Limit ₱" style={{ width: 110 }} />
-                  <button type="button" className="btn-primary" onClick={() => {
-                    const lim = Number(budgetLimit);
-                    if (!budgetCat || !lim || lim <= 0) return;
-                    setBudgets((b) => ({ ...b, [budgetCat]: lim }));
-                    setBudgetLimit("");
-                  }}>Set Limit</button>
-                </div>
+                <button type="button" className="btn-primary" onClick={() => setBudgetModalOpen(true)}>+ Set Limit</button>
               </div>
               <div className="budget-list">
                 {Object.entries(budgets).map(([cat, limit]) => {
@@ -1351,18 +1391,7 @@ export default function ChartsDashboard() {
                   <h3>Properties & Assets ({fmtPhp(properties.reduce((a, b) => a + (b.worth || 0), 0))})</h3>
                   <p className="sub">Included in your Total Net Worth above along with unpaid loans.</p>
                 </div>
-                <div className="date-bar" style={{ flexWrap: "wrap" }}>
-                  <input type="text" value={propName} onChange={(e) => setPropName(e.target.value)} placeholder="Property / Item..." style={{ width: 150 }} />
-                  <input type="date" value={propAcqDate} onChange={(e) => setPropAcqDate(e.target.value)} title="Date of Acquisition" />
-                  <input type="number" value={propAcqVal} onChange={(e) => setPropAcqVal(e.target.value)} placeholder="Acq. Value ₱" style={{ width: 115 }} />
-                  <input type="number" value={propWorth} onChange={(e) => setPropWorth(e.target.value)} placeholder="Current Worth ₱" style={{ width: 125 }} />
-                  <button type="button" className="btn-primary" onClick={() => {
-                    const w = Number(propWorth);
-                    if (!propName.trim() || !w || w <= 0) return;
-                    setProperties((p) => [{ id: "pr" + Date.now(), name: propName.trim(), acquiredDate: propAcqDate, acquiredValue: Number(propAcqVal || w), worth: w }, ...p]);
-                    setPropName(""); setPropAcqDate(""); setPropAcqVal(""); setPropWorth("");
-                  }}>+ Add</button>
-                </div>
+                <button type="button" className="btn-primary" onClick={() => setPropModalOpen(true)}>+ Add Property</button>
               </div>
               {properties.length > 0 && (
                 <div className="table-wrap">
@@ -1395,21 +1424,7 @@ export default function ChartsDashboard() {
                     You owe: <b style={{ color: "var(--red)" }}>{fmtPhp(loans.filter((l) => !l.settled && l.direction === "borrowed").reduce((a, b) => a + b.amount, 0))}</b>
                   </p>
                 </div>
-                <div className="date-bar" style={{ flexWrap: "wrap" }}>
-                  <div className="seg-control">
-                    <button type="button" className={`seg-btn ${loanDir === "lent" ? "active" : ""}`} onClick={() => setLoanDir("lent")}>Lent To</button>
-                    <button type="button" className={`seg-btn ${loanDir === "borrowed" ? "active" : ""}`} onClick={() => setLoanDir("borrowed")}>Borrowed From</button>
-                  </div>
-                  <input type="text" value={loanPerson} onChange={(e) => setLoanPerson(e.target.value)} placeholder="Person..." style={{ width: 130 }} />
-                  <input type="number" value={loanAmount} onChange={(e) => setLoanAmount(e.target.value)} placeholder="₱ Amount" style={{ width: 100 }} />
-                  <input type="text" value={loanNote} onChange={(e) => setLoanNote(e.target.value)} placeholder="Note..." style={{ width: 130 }} />
-                  <button type="button" className="btn-primary" onClick={() => {
-                    const amt = Number(loanAmount);
-                    if (!loanPerson.trim() || !amt || amt <= 0) return;
-                    setLoans((p) => [{ id: "ln" + Date.now(), person: loanPerson.trim(), direction: loanDir, amount: amt, date: activeDate, note: loanNote.trim(), settled: false }, ...p]);
-                    setLoanPerson(""); setLoanAmount(""); setLoanNote("");
-                  }}>+ Add</button>
-                </div>
+                <button type="button" className="btn-primary" onClick={() => setLoanModalOpen(true)}>+ Add Loan</button>
               </div>
               {loans.length > 0 && (
                 <div className="table-wrap">
@@ -2132,6 +2147,79 @@ export default function ChartsDashboard() {
                 setTplDraft({ label: "", type: "spending", amount: 0, category: "Food", source: "Cash", destination: "Merchant / Store", person: "", app: "Cash (None)" });
                 setTplModalOpen(false);
               }}>Save Template</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Set Budget Modal */}
+      {budgetModalOpen && (
+        <div className="modal-backdrop" onClick={() => setBudgetModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head"><h3>Set Category Budget</h3><button className="btn-ghost" onClick={() => setBudgetModalOpen(false)}>✕</button></div>
+            <div className="grid-2-tight" style={{ marginBottom: 14 }}>
+              <label className="field"><span>Category</span><select value={budgetCat} onChange={(e) => setBudgetCat(e.target.value)}>{tags.categories.map((c) => <option key={c} value={c}>{c}</option>)}</select></label>
+              <label className="field"><span>Monthly Limit (₱)</span><input type="number" value={budgetLimit} onChange={(e) => setBudgetLimit(e.target.value)} placeholder="4000" autoFocus /></label>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setBudgetModalOpen(false)}>Cancel</button>
+              <button className="btn-primary" onClick={() => {
+                const lim = Number(budgetLimit);
+                if (!budgetCat || !lim || lim <= 0) return;
+                setBudgets((b) => ({ ...b, [budgetCat]: lim }));
+                setBudgetLimit(""); setBudgetModalOpen(false);
+              }}>Save Limit</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Property Modal */}
+      {propModalOpen && (
+        <div className="modal-backdrop" onClick={() => setPropModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head"><h3>Add Property / Asset</h3><button className="btn-ghost" onClick={() => setPropModalOpen(false)}>✕</button></div>
+            <div className="grid-2-tight" style={{ marginBottom: 14 }}>
+              <label className="field"><span>Property / Item</span><input type="text" value={propName} onChange={(e) => setPropName(e.target.value)} placeholder="Laptop, Phone..." autoFocus /></label>
+              <label className="field"><span>Date of Acquisition</span><input type="date" value={propAcqDate} onChange={(e) => setPropAcqDate(e.target.value)} /></label>
+              <label className="field"><span>Value Upon Acquisition (₱)</span><input type="number" value={propAcqVal} onChange={(e) => setPropAcqVal(e.target.value)} placeholder="35000" /></label>
+              <label className="field"><span>Current Worth (₱)</span><input type="number" value={propWorth} onChange={(e) => setPropWorth(e.target.value)} placeholder="15000" /></label>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setPropModalOpen(false)}>Cancel</button>
+              <button className="btn-primary" onClick={() => {
+                const w = Number(propWorth);
+                if (!propName.trim() || !w || w <= 0) return;
+                setProperties((p) => [{ id: "pr" + Date.now(), name: propName.trim(), acquiredDate: propAcqDate, acquiredValue: Number(propAcqVal || w), worth: w }, ...p]);
+                setPropName(""); setPropAcqDate(""); setPropAcqVal(""); setPropWorth(""); setPropModalOpen(false);
+              }}>Save Property</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Loan Modal */}
+      {loanModalOpen && (
+        <div className="modal-backdrop" onClick={() => setLoanModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head"><h3>Add Loan</h3><button className="btn-ghost" onClick={() => setLoanModalOpen(false)}>✕</button></div>
+            <div className="seg-control" style={{ marginBottom: 12 }}>
+              <button type="button" className={`seg-btn ${loanDir === "lent" ? "active" : ""}`} onClick={() => setLoanDir("lent")}>Lent To</button>
+              <button type="button" className={`seg-btn ${loanDir === "borrowed" ? "active" : ""}`} onClick={() => setLoanDir("borrowed")}>Borrowed From</button>
+            </div>
+            <div className="grid-2-tight" style={{ marginBottom: 14 }}>
+              <label className="field"><span>Person</span><input type="text" value={loanPerson} onChange={(e) => setLoanPerson(e.target.value)} placeholder="Name..." autoFocus /></label>
+              <label className="field"><span>Amount (₱)</span><input type="number" value={loanAmount} onChange={(e) => setLoanAmount(e.target.value)} placeholder="1000" /></label>
+              <label className="field"><span>Note</span><input type="text" value={loanNote} onChange={(e) => setLoanNote(e.target.value)} placeholder="Reason..." /></label>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setLoanModalOpen(false)}>Cancel</button>
+              <button className="btn-primary" onClick={() => {
+                const amt = Number(loanAmount);
+                if (!loanPerson.trim() || !amt || amt <= 0) return;
+                setLoans((p) => [{ id: "ln" + Date.now(), person: loanPerson.trim(), direction: loanDir, amount: amt, date: activeDate, note: loanNote.trim(), settled: false }, ...p]);
+                setLoanPerson(""); setLoanAmount(""); setLoanNote(""); setLoanModalOpen(false);
+              }}>Save Loan</button>
             </div>
           </div>
         </div>
