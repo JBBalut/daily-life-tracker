@@ -18,6 +18,8 @@ import {
   Legend,
 } from "recharts";
 import * as XLSX from "xlsx";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "./supabaseClient";
 import rawData from "./data/tracker2026.json";
 import { parseTrackerFile } from "./xlsxImport";
 
@@ -39,7 +41,10 @@ export interface DayLog {
   cuomo: number | null;
   alcohol: number | null;
   shed: number | null;
+  steps?: number | null;
+  appMinutes?: Record<string, number>;
   topApp: string;
+  topApps?: string[];
   highlight: string;
 }
 
@@ -76,28 +81,20 @@ const STORAGE_ACCOUNTS = "daily_life_tracker_accounts_v1";
 const STORAGE_TEMPLATES = "daily_life_tracker_templates_v1";
 const STORAGE_WATCH = "daily_life_tracker_watch_v1";
 const STORAGE_PREDS = "daily_life_tracker_preds_v1";
+const STORAGE_LOANS = "daily_life_tracker_loans_v1";
+const STORAGE_PROPS = "daily_life_tracker_props_v1";
+
+interface PropertyItem { id: string; name: string; worth: number; }
 
 interface WatchItem { id: string; title: string; type: "Series" | "Movie" | "Anime" | "Book"; status: "To Watch" | "Watching" | "Done"; }
 interface PredItem { id: string; text: string; status: "..." | "YES" | "NO" | "LMAO"; }
+interface LoanItem { id: string; person: string; direction: "lent" | "borrowed"; amount: number; date: string; note: string; settled: boolean; }
 
-const DEFAULT_WATCH: WatchItem[] = [
-  { id: "w1", title: "Boston Legal", type: "Series", status: "To Watch" },
-  { id: "w2", title: "Dexter", type: "Series", status: "To Watch" },
-  { id: "w3", title: "Severance", type: "Series", status: "To Watch" },
-  { id: "w4", title: "Attack on Titan", type: "Anime", status: "To Watch" },
-  { id: "w5", title: "The Godfather", type: "Movie", status: "To Watch" },
-  { id: "w6", title: "White Nights", type: "Book", status: "Done" },
-];
+const DEFAULT_WATCH: WatchItem[] = [];
+const DEFAULT_PREDS: PredItem[] = [];
+const DEFAULT_TX: Transaction[] = [];
 
-const DEFAULT_PREDS: PredItem[] = [
-  { id: "p1", text: "I hit 1K Subscribers", status: "YES" },
-  { id: "p2", text: "I get cum laude or higher", status: "YES" },
-  { id: "p3", text: "Employed by EOY (Full-time)", status: "..." },
-  { id: "p4", text: "Get my driver's license (Motorcycle)", status: "..." },
-  { id: "p5", text: "Get 100K in savings", status: "YES" },
-];
-
-const DEFAULT_ACCOUNTS: Record<string, number> = { Landbank: 51000, GCash: 42000, BPI: 2000, Cash: 3000 };
+const DEFAULT_ACCOUNTS: Record<string, number> = {};
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const PIE_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6", "#f97316"];
@@ -129,11 +126,7 @@ const DEFAULT_TAGS = {
   apps: ["GCash", "Maya", "BPI App", "Shopee", "Grab", "Cash (None)"],
 };
 
-const DEFAULT_TX: Transaction[] = [
-  { id: "tx1", date: "2026-12-14", type: "earning", amount: 18000, category: "Salary", source: "Landbank", destination: "Savings", mode: "Bank Transfer", person: "Employer", app: "BPI App", note: "Monthly salary" },
-  { id: "tx2", date: "2026-12-26", type: "spending", amount: 480, category: "Food", source: "Cash", destination: "Merchant / Store", mode: "Cash", person: "Self", app: "Cash (None)", note: "Dinner out" },
-  { id: "tx3", date: "2026-12-30", type: "spending", amount: 85, category: "Food", source: "GCash", destination: "Merchant / Store", mode: "GCash", person: "Self", app: "GCash", note: "Iced coffee" },
-];
+
 
 const RECURRING_TEMPLATES: RecurringTemplate[] = [
   { id: "r1", label: "Monthly Salary (+₱18k)", type: "earning", amount: 18000, category: "Salary", source: "Landbank", destination: "Savings", person: "Employer", app: "BPI App" },
@@ -158,6 +151,7 @@ function fmtPhp(n: number) {
   return "₱" + Math.round(n).toLocaleString("en-PH");
 }
 function fmtHours(mins: number) {
+
   return (mins / 60).toFixed(1) + "h";
 }
 function shiftDate(dateStr: string, delta: number) {
@@ -185,7 +179,7 @@ function emptyDay(date: string): DayLog {
 export default function ChartsDashboard() {
   const [daysData, setDaysData] = useState<DayLog[]>(() => {
     try { const s = localStorage.getItem(STORAGE_DAYS); if (s) return JSON.parse(s); } catch {}
-    return rawData as DayLog[];
+    return supabase ? [] : (rawData as DayLog[]);
   });
   const [transactions, setTransactions] = useState<Transaction[]>(() => {
     try { const s = localStorage.getItem(STORAGE_TX); if (s) return JSON.parse(s); } catch {}
@@ -212,11 +206,16 @@ export default function ChartsDashboard() {
     category: "Food", source: "Cash", destination: "Merchant / Store",
     person: "", app: "Cash (None)",
   });
-  const [scrubberRange, setScrubberRange] = useState<"week" | "month">("month");
+  const [scrubberRange, setScrubberRange] = useState<"day" | "week" | "month">("week");
   const [scrubberMetric, setScrubberMetric] = useState<MetricKey>("sleep");
   const [sheetMonth, setSheetMonth] = useState<number | "all">(11);
 
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(!!supabase);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
   const [tab, setTab] = useState<MainTab>("today");
   const [subTab, setSubTab] = useState<AnalyticsSub>("overview");
   const [listsSub, setListsSub] = useState<ListsSub>("highlights");
@@ -240,6 +239,20 @@ export default function ChartsDashboard() {
     return DEFAULT_PREDS;
   });
   const [predText, setPredText] = useState("");
+  const [loans, setLoans] = useState<LoanItem[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_LOANS); if (s) return JSON.parse(s); } catch {}
+    return [];
+  });
+  const [loanPerson, setLoanPerson] = useState("");
+  const [loanAmount, setLoanAmount] = useState("");
+  const [loanDir, setLoanDir] = useState<"lent" | "borrowed">("lent");
+  const [loanNote, setLoanNote] = useState("");
+  const [properties, setProperties] = useState<PropertyItem[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_PROPS); if (s) return JSON.parse(s); } catch {}
+    return [];
+  });
+  const [propName, setPropName] = useState("");
+  const [propWorth, setPropWorth] = useState("");
 
   // Today / Log state
   const [activeDate, setActiveDate] = useState("2026-12-30");
@@ -265,13 +278,59 @@ export default function ChartsDashboard() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
-  useEffect(() => { localStorage.setItem(STORAGE_DAYS, JSON.stringify(daysData)); }, [daysData]);
-  useEffect(() => { localStorage.setItem(STORAGE_TX, JSON.stringify(transactions)); }, [transactions]);
-  useEffect(() => { localStorage.setItem(STORAGE_TAGS, JSON.stringify(tags)); }, [tags]);
-  useEffect(() => { localStorage.setItem(STORAGE_ACCOUNTS, JSON.stringify(accounts)); }, [accounts]);
-  useEffect(() => { localStorage.setItem(STORAGE_TEMPLATES, JSON.stringify(templates)); }, [templates]);
-  useEffect(() => { localStorage.setItem(STORAGE_WATCH, JSON.stringify(watchList)); }, [watchList]);
-  useEffect(() => { localStorage.setItem(STORAGE_PREDS, JSON.stringify(preds)); }, [preds]);
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+  useEffect(() => {
+    if (!supabase || !session) return;
+    const uid = session.user.id;
+    (async () => {
+      const [dl, tx, md, pr] = await Promise.all([
+        supabase.from("daily_life_tracker-daily_logs").select("*").eq("user_id", uid).order("log_date", { ascending: true }),
+        supabase.from("daily_life_tracker-transactions").select("*").eq("user_id", uid).order("tx_date", { ascending: false }),
+        supabase.from("daily_life_tracker-media_items").select("*").eq("user_id", uid).order("created_at", { ascending: false }),
+        supabase.from("daily_life_tracker-predictions").select("*").eq("user_id", uid).order("created_at", { ascending: true }),
+      ]);
+      if (dl.data) {
+        setDaysData(dl.data.map((r: any) => ({
+          date: r.log_date,
+          sleepIn: r.sleep_in_min, sleepOut: r.sleep_out_min, weight: r.weight_kg, sleep: r.sleep_mins,
+          inflow: 0, outflow: 0, outside: r.outside_mins, work: r.work_mins,
+          mobile: r.mobile_mins, pc: r.pc_mins, gaming: r.gaming_mins,
+          shower: r.shower, defecate: r.defecate, cuomo: r.cuomo, alcohol: r.alcohol, shed: r.shed,
+          steps: r.steps, appMinutes: r.app_minutes || {},
+          topApps: r.top_apps || [], topApp: (r.top_apps && r.top_apps[0]) || "",
+          highlight: r.highlight || "",
+        })));
+      }
+      if (tx.data) {
+        setTransactions(tx.data.map((t: any) => ({
+          id: t.id, date: t.tx_date, type: t.direction === "in" ? "earning" : "spending",
+          amount: Number(t.amount), category: t.category, source: t.source || "Cash",
+          destination: t.location || "", mode: t.method || "Cash", person: t.brand || "",
+          app: t.method || "", note: t.item || "",
+        })));
+      }
+      if (md.data) {
+        setWatchList(md.data.map((m: any) => ({
+          id: m.id, title: m.title, type: m.media_type, status: m.status,
+        })));
+      }
+      if (pr.data) {
+        setPreds(pr.data.map((p: any) => ({
+          id: p.id, text: p.text, status: p.status,
+        })));
+      }
+    })();
+  }, [session]);
 
   useEffect(() => {
     const found = daysData.find((d) => d.date === activeDate);
@@ -292,10 +351,11 @@ export default function ChartsDashboard() {
       if (tab === "today" && e.key === "ArrowRight") setActiveDate((d) => shiftDate(d, 1));
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+  
+  return () => window.removeEventListener("keydown", onKey);
   });
 
-  const saveDraft = () => {
+  const saveDraft = async () => {
     setDaysData((prev) => {
       const idx = prev.findIndex((d) => d.date === draft.date);
       const next = [...prev];
@@ -303,6 +363,33 @@ export default function ChartsDashboard() {
       else next.push({ ...draft });
       return next.sort((a, b) => a.date.localeCompare(b.date));
     });
+    if (supabase && session) {
+      const topAppsArr = draft.topApps && draft.topApps.length > 0 ? draft.topApps : (draft.topApp ? [draft.topApp] : []);
+      const { error } = await supabase.from("daily_life_tracker-daily_logs").upsert({
+        user_id: session.user.id,
+        log_date: draft.date,
+        sleep_mins: draft.sleep,
+        sleep_in_min: draft.sleepIn,
+        sleep_out_min: draft.sleepOut,
+        weight_kg: draft.weight,
+        outside_mins: draft.outside,
+        work_mins: draft.work,
+        mobile_mins: draft.mobile,
+        pc_mins: draft.pc,
+        gaming_mins: draft.gaming,
+        shower: draft.shower || 0,
+        defecate: draft.defecate || 0,
+        cuomo: draft.cuomo || 0,
+        alcohol: draft.alcohol || 0,
+        shed: draft.shed || 0,
+        steps: draft.steps || 0,
+        app_minutes: draft.appMinutes || {},
+        top_apps: topAppsArr,
+        highlight: draft.highlight,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id,log_date" });
+      if (error) { setSaveMsg(`Supabase error: ${error.message}`); return; }
+    }
     setSaveMsg(`Saved ${draft.date}`);
   };
 
@@ -316,9 +403,27 @@ export default function ChartsDashboard() {
     );
   };
 
-  const addTransaction = (closeModal = false) => {
+  const addTransaction = async (closeModal = false) => {
     if (!txDraft.amount || txDraft.amount <= 0) return;
-    setTransactions((prev) => [{ id: "tx" + Date.now(), ...txDraft }, ...prev]);
+    const tempId = "tx" + Date.now();
+    setTransactions((prev) => [{ id: tempId, ...txDraft }, ...prev]);
+    if (supabase && session) {
+      const { data, error } = await supabase.from("daily_life_tracker-transactions").insert({
+        user_id: session.user.id,
+        tx_date: txDraft.date,
+        direction: txDraft.type === "earning" ? "in" : "out",
+        amount: txDraft.amount,
+        category: txDraft.category,
+        method: txDraft.mode,
+        item: txDraft.note || txDraft.category,
+        brand: txDraft.person,
+        location: txDraft.destination,
+        source: txDraft.source,
+      }).select("id").single();
+      if (!error && data) {
+        setTransactions((prev) => prev.map((t) => t.id === tempId ? { ...t, id: data.id } : t));
+      }
+    }
     setTxDraft((prev) => ({ ...prev, amount: 0, note: "" }));
     if (closeModal) setQuickModalOpen(false);
   };
@@ -364,7 +469,10 @@ export default function ChartsDashboard() {
     const sleepPct = Math.min(100, Math.round(((draft.sleep || 0) / 420) * 100));
     const activePct = Math.min(100, Math.round((((draft.work || 0) + (draft.outside || 0)) / 480) * 100));
     const screenPct = Math.min(100, Math.round((((draft.mobile || 0) + (draft.pc || 0)) / 480) * 100));
-    return { avgSleep7, streak, sleepPct, activePct, screenPct };
+    const trackedMins = (draft.sleep || 0) + (draft.work || 0) + (draft.outside || 0) + (draft.mobile || 0) + (draft.pc || 0);
+    const idleMins = Math.max(0, 1440 - trackedMins);
+    const idlePct = Math.min(100, Math.round((idleMins / 1440) * 100));
+    return { avgSleep7, streak, sleepPct, activePct, screenPct, idleMins, idlePct };
   }, [daysData, activeDate, draft]);
 
   const scrubberDays = useMemo(() => {
@@ -441,10 +549,13 @@ export default function ChartsDashboard() {
     return Object.entries(base);
   }, [accounts, transactions]);
 
-  const totalNetWorth = useMemo(
-    () => accountBalances.reduce((sum, [, bal]) => sum + bal, 0),
-    [accountBalances]
-  );
+  const totalNetWorth = useMemo(() => {
+    const accSum = accountBalances.reduce((sum, [, bal]) => sum + bal, 0);
+    const propSum = properties.reduce((sum, p) => sum + (p.worth || 0), 0);
+    const lentSum = loans.filter((l) => !l.settled && l.direction === "lent").reduce((sum, l) => sum + l.amount, 0);
+    const borrowedSum = loans.filter((l) => !l.settled && l.direction === "borrowed").reduce((sum, l) => sum + l.amount, 0);
+    return accSum + propSum + lentSum - borrowedSum;
+  }, [accountBalances, properties, loans]);
 
   const availableYears = useMemo(() => {
     const yrs = new Set<string>(["2026", "2027"]);
@@ -489,7 +600,8 @@ export default function ChartsDashboard() {
     }
     const socialJetlag = (wdN > 0 && weN > 0) ? Math.round(Math.abs(weIn / weN - wdIn / wdN)) : 0;
     const prodRatio = leisure > 0 ? (prod / leisure).toFixed(2) : "—";
-    return { savingsRate, burnRate, socialJetlag, prodRatio };
+    const noSpendDays = yearDays.filter((d) => !d.outflow || d.outflow === 0).length;
+    return { savingsRate, burnRate, socialJetlag, prodRatio, noSpendDays };
   }, [yearDays]);
 
   const issues = useMemo(() => {
@@ -576,6 +688,20 @@ export default function ChartsDashboard() {
     return yearDays.filter((d) => d.date.slice(5, 7) === mm).map((d) => ({ ...d, dayNum: d.date.slice(8, 10) }));
   }, [yearDays, selectedMonthIdx]);
 
+  const fullYearHeatmap = useMemo(() => {
+    const map = new Map(yearDays.map((d) => [d.date, d]));
+    const yr = Number(selectedYear);
+    const isLeap = (yr % 4 === 0 && yr % 100 !== 0) || yr % 400 === 0;
+    const total = isLeap ? 366 : 365;
+    const out: DayLog[] = [];
+    for (let i = 0; i < total; i++) {
+      const dt = new Date(yr, 0, 1 + i);
+      const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+      out.push(map.get(iso) || emptyDay(iso));
+    }
+    return out;
+  }, [yearDays, selectedYear]);
+
   const heatMax = useMemo(() => {
     let m = 1;
     for (const d of yearDays) { const v = Number(d[heatMetric] || 0); if (v > m) m = v; }
@@ -585,14 +711,29 @@ export default function ChartsDashboard() {
   const getHeatColor = (d: DayLog) => {
     const v = Number(d[heatMetric] || 0);
     if (v <= 0) return theme === "light" ? "#e4e4e7" : "#27272a";
-    const ratio = Math.min(1, v / heatMax);
+    const r = Math.min(1, v / heatMax);
     if (heatMetric === "outflow" || heatMetric === "alcohol") {
-      return ratio < 0.25 ? "#fecaca" : ratio < 0.5 ? "#f87171" : ratio < 0.75 ? "#ef4444" : "#b91c1c";
+      if (r < 0.16) return "#fee2e2";
+      if (r < 0.33) return "#fecaca";
+      if (r < 0.5) return "#fca5a5";
+      if (r < 0.66) return "#f87171";
+      if (r < 0.83) return "#ef4444";
+      return "#991b1b";
     }
     if (heatMetric === "gaming") {
-      return ratio < 0.25 ? "#fed7aa" : ratio < 0.5 ? "#fb923c" : ratio < 0.75 ? "#f97316" : "#c2410c";
+      if (r < 0.16) return "#ffedd5";
+      if (r < 0.33) return "#fed7aa";
+      if (r < 0.5) return "#fdba74";
+      if (r < 0.66) return "#fb923c";
+      if (r < 0.83) return "#f97316";
+      return "#9a3412";
     }
-    return ratio < 0.25 ? "#a7f3d0" : ratio < 0.5 ? "#34d399" : ratio < 0.75 ? "#10b981" : "#047857";
+    if (r < 0.16) return "#d1fae5";
+    if (r < 0.33) return "#a7f3d0";
+    if (r < 0.5) return "#6ee7b7";
+    if (r < 0.66) return "#34d399";
+    if (r < 0.83) return "#10b981";
+    return "#065f46";
   };
 
   const handleFile = async (file: File) => {
@@ -673,7 +814,8 @@ export default function ChartsDashboard() {
 
   const counterBox = (label: string, key: "shower" | "defecate" | "cuomo" | "alcohol" | "shed") => {
     const val = Number(draft[key] || 0);
-    return (
+  
+  return (
       <div className="counter-box">
         <span>{label}</span>
         <div className="counter-row">
@@ -685,6 +827,61 @@ export default function ChartsDashboard() {
     );
   };
 
+
+  const handleSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supabase) return;
+    setAuthError("");
+    const { error } = await supabase.auth.signInWithPassword({
+      email: authEmail.trim(),
+      password: authPassword,
+    });
+    if (error) setAuthError(error.message);
+  };
+
+  if (supabase && authLoading) {
+    return <div className="container"><p className="sub">Checking session...</p></div>;
+  }
+
+  if (supabase && !session) {
+    return (
+      <div
+        className="modal-backdrop"
+        style={{
+          background:
+            "radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.14), transparent 45%), radial-gradient(circle at 80% 80%, rgba(59, 130, 246, 0.14), transparent 45%), var(--bg)",
+        }}
+      >
+        <form className="modal" onSubmit={handleSignIn} style={{ maxWidth: 400, padding: 28 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+            <div className="brand">
+              <span className="brand-dot" />
+              <span className="brand-name">Brian Balut - Life Tracker</span>
+            </div>
+            <button type="button" className="btn-ghost" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
+              {theme === "light" ? Icon.moon : Icon.sun}
+            </button>
+          </div>
+          <h2 style={{ fontSize: "1.35rem", marginBottom: 4 }}>Welcome back</h2>
+          <p className="sub" style={{ marginBottom: 20 }}>Sign in to access your personal tracker.</p>
+          {authError && <div className="alert-error">{authError}</div>}
+          <div className="page-stack" style={{ gap: 14 }}>
+            <label className="field">
+              <span>Email</span>
+              <input type="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="you@example.com" autoFocus />
+            </label>
+            <label className="field">
+              <span>Password</span>
+              <input type="password" required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="••••••••" />
+            </label>
+            <button type="submit" className="btn-primary full" style={{ padding: "11px 14px", marginTop: 4 }}>
+              Sign In
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
   return (
     <div className="app">
       <header className="topbar">
@@ -724,6 +921,9 @@ export default function ChartsDashboard() {
             <button className="btn-outline icon-btn" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
               {theme === "light" ? Icon.moon : Icon.sun}
             </button>
+            {supabase && session && (
+              <button className="btn-ghost" onClick={() => supabase?.auth.signOut()}>Sign Out</button>
+            )}
           </div>
         </div>
       </header>
@@ -755,7 +955,8 @@ export default function ChartsDashboard() {
               {MONTHS.map((m, i) => {
                 const mm = String(i + 1).padStart(2, "0");
                 const isActive = activeDate.startsWith(`${selectedYear}-${mm}`);
-                return (
+              
+  return (
                   <button
                     key={m}
                     type="button"
@@ -773,12 +974,13 @@ export default function ChartsDashboard() {
             <section className="card scrubber-card">
               <div className="scrubber-head">
                 <div className="date-bar">
-                  <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, scrubberRange === "week" ? -7 : -28))}>‹</button>
+                  <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, scrubberRange === "day" ? -1 : scrubberRange === "week" ? -7 : -28))}>‹</button>
                   <div className="seg-control">
+                    <button className={`seg-btn ${scrubberRange === "day" ? "active" : ""}`} onClick={() => setScrubberRange("day")}>Day</button>
                     <button className={`seg-btn ${scrubberRange === "week" ? "active" : ""}`} onClick={() => setScrubberRange("week")}>Week</button>
                     <button className={`seg-btn ${scrubberRange === "month" ? "active" : ""}`} onClick={() => setScrubberRange("month")}>Month</button>
                   </div>
-                  <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, scrubberRange === "week" ? 7 : 28))}>›</button>
+                  <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, scrubberRange === "day" ? 1 : scrubberRange === "week" ? 7 : 28))}>›</button>
                 </div>
                 <div className="chip-group">
                   {(["sleep", "work", "mobile", "pc", "gaming", "outflow"] as MetricKey[]).map((mk) => (
@@ -793,7 +995,8 @@ export default function ChartsDashboard() {
                   const val = Number(d[scrubberMetric] || 0);
                   const pct = val > 0 ? Math.max(10, Math.round((val / scrubberMax) * 100)) : 6;
                   const isSel = d.date === activeDate;
-                  return (
+                
+  return (
                     <button
                       key={d.date}
                       type="button"
@@ -808,10 +1011,10 @@ export default function ChartsDashboard() {
               </div>
             </section>
 
-            {/* Weekly Overview */}
+            {/* Day / Week / Month Overview */}
             <section className="card">
               <div className="card-head">
-                <h3>Weekly Overview (7 days ending {activeDate})</h3>
+                <h3>{scrubberRange === "day" ? `Daily Overview (${activeDate})` : scrubberRange === "week" ? `Weekly Overview (7 days ending ${activeDate})` : `Monthly Overview (28 days ending ${activeDate})`}</h3>
               </div>
               <div className="bento-4">
                 <div className="vital-tile vt-green">
@@ -855,9 +1058,10 @@ export default function ChartsDashboard() {
                     transform="rotate(-90 70 70)" />
                 </svg>
                 <div className="rings-legend">
-                  <div><span className="dot-pink" /> <b>Active (Work+Out)</b> · {watchStats.activePct}%</div>
-                  <div><span className="dot-green" /> <b>Sleep (7h Goal)</b> · {watchStats.sleepPct}%</div>
+                  <div><span className="dot-pink" /> <b>Active</b> · {watchStats.activePct}%</div>
+                  <div><span className="dot-green" /> <b>Sleep</b> · {watchStats.sleepPct}%</div>
                   <div><span className="dot-cyan" /> <b>Screen Load</b> · {watchStats.screenPct}%</div>
+                  <div><span className="dot-idle" /> <b>Idle / Free</b> · {fmtHours(watchStats.idleMins)} ({watchStats.idlePct}%)</div>
                 </div>
               </div>
 
@@ -875,6 +1079,7 @@ export default function ChartsDashboard() {
                 <div className="grid-2-tight">
                   {numInput("Sleep (min)", "sleep")}
                   {numInput("Weight (kg)", "weight", "0.1")}
+                  {numInput("Steps", "steps")}
                   {numInput("Sleep In (min)", "sleepIn")}
                   {numInput("Sleep Out (min)", "sleepOut")}
                 </div>
@@ -912,12 +1117,45 @@ export default function ChartsDashboard() {
             <div className="grid-2-wide">
               <section className="card">
                 <h3>Top App & Highlight</h3>
-                <span className="field-label">Top App</span>
+                <span className="field-label">Top 3 Apps (click to select / deselect)</span>
                 <div className="chip-group" style={{ marginBottom: 14 }}>
-                  {APP_OPTIONS.map((app) => (
-                    <button key={app} type="button" className={`chip ${draft.topApp === app ? "active" : ""}`} onClick={() => setDraft({ ...draft, topApp: app })}>{app}</button>
-                  ))}
+                  {APP_OPTIONS.map((app) => {
+                    const selected = draft.topApps ?? (draft.topApp ? [draft.topApp] : []);
+                    const isSel = selected.includes(app);
+                    return (
+                      <button
+                        key={app}
+                        type="button"
+                        className={`chip ${isSel ? "active" : ""}`}
+                        onClick={() => {
+                          let next = isSel ? selected.filter((x) => x !== app) : [...selected, app];
+                          if (next.length > 3) next = next.slice(next.length - 3);
+                          setDraft({ ...draft, topApps: next, topApp: next[0] || "" });
+                        }}
+                      >
+                        {app}
+                      </button>
+                    );
+                  })}
                 </div>
+                {(draft.topApps ?? (draft.topApp ? [draft.topApp] : [])).length > 0 && (
+                  <div className="grid-2-tight" style={{ marginBottom: 12 }}>
+                    {(draft.topApps ?? (draft.topApp ? [draft.topApp] : [])).map((app) => (
+                      <label key={app} className="field">
+                        <span>{app} Minutes</span>
+                        <input
+                          type="number"
+                          value={draft.appMinutes?.[app] ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value === "" ? 0 : Number(e.target.value);
+                            setDraft({ ...draft, appMinutes: { ...(draft.appMinutes || {}), [app]: val } });
+                          }}
+                          placeholder="Minutes..."
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
                 <label className="field">
                   <span>Highlights of the Day (one per line)</span>
                   <textarea rows={3} value={draft.highlight} onChange={(e) => setDraft({ ...draft, highlight: e.target.value })} placeholder="Add one or more highlights, each on a new line..." />
@@ -1061,6 +1299,97 @@ export default function ChartsDashboard() {
                 </ResponsiveContainer>
               </section>
             </div>
+
+            {/* Properties (Assets) */}
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>Properties & Assets ({fmtPhp(properties.reduce((a, b) => a + (b.worth || 0), 0))})</h3>
+                  <p className="sub">Included in your Total Net Worth above along with unpaid loans.</p>
+                </div>
+                <div className="date-bar" style={{ flexWrap: "wrap" }}>
+                  <input type="text" value={propName} onChange={(e) => setPropName(e.target.value)} placeholder="Property / Item..." style={{ width: 170 }} />
+                  <input type="number" value={propWorth} onChange={(e) => setPropWorth(e.target.value)} placeholder="Current Worth ₱" style={{ width: 140 }} />
+                  <button type="button" className="btn-primary" onClick={() => {
+                    const w = Number(propWorth);
+                    if (!propName.trim() || !w || w <= 0) return;
+                    setProperties((p) => [{ id: "pr" + Date.now(), name: propName.trim(), worth: w }, ...p]);
+                    setPropName(""); setPropWorth("");
+                  }}>+ Add</button>
+                </div>
+              </div>
+              {properties.length > 0 && (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead><tr><th>Property / Asset</th><th>Current Worth</th><th></th></tr></thead>
+                    <tbody>
+                      {properties.map((pr) => (
+                        <tr key={pr.id}>
+                          <td><b>{pr.name}</b></td>
+                          <td>{fmtPhp(pr.worth)}</td>
+                          <td><button className="btn-ghost" onClick={() => setProperties((p) => p.filter((x) => x.id !== pr.id))}>✕</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* Loans (Lent To / Borrowed From) */}
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>Loans (Owed to Me / I Owe)</h3>
+                  <p className="sub">
+                    Owed to you: <b style={{ color: "var(--accent)" }}>{fmtPhp(loans.filter((l) => !l.settled && l.direction === "lent").reduce((a, b) => a + b.amount, 0))}</b>
+                    {" · "}
+                    You owe: <b style={{ color: "var(--red)" }}>{fmtPhp(loans.filter((l) => !l.settled && l.direction === "borrowed").reduce((a, b) => a + b.amount, 0))}</b>
+                  </p>
+                </div>
+                <div className="date-bar" style={{ flexWrap: "wrap" }}>
+                  <div className="seg-control">
+                    <button type="button" className={`seg-btn ${loanDir === "lent" ? "active" : ""}`} onClick={() => setLoanDir("lent")}>Lent To</button>
+                    <button type="button" className={`seg-btn ${loanDir === "borrowed" ? "active" : ""}`} onClick={() => setLoanDir("borrowed")}>Borrowed From</button>
+                  </div>
+                  <input type="text" value={loanPerson} onChange={(e) => setLoanPerson(e.target.value)} placeholder="Person..." style={{ width: 130 }} />
+                  <input type="number" value={loanAmount} onChange={(e) => setLoanAmount(e.target.value)} placeholder="₱ Amount" style={{ width: 100 }} />
+                  <input type="text" value={loanNote} onChange={(e) => setLoanNote(e.target.value)} placeholder="Note..." style={{ width: 130 }} />
+                  <button type="button" className="btn-primary" onClick={() => {
+                    const amt = Number(loanAmount);
+                    if (!loanPerson.trim() || !amt || amt <= 0) return;
+                    setLoans((p) => [{ id: "ln" + Date.now(), person: loanPerson.trim(), direction: loanDir, amount: amt, date: activeDate, note: loanNote.trim(), settled: false }, ...p]);
+                    setLoanPerson(""); setLoanAmount(""); setLoanNote("");
+                  }}>+ Add</button>
+                </div>
+              </div>
+              {loans.length > 0 && (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead><tr><th>Date</th><th>Type</th><th>Person</th><th>Amount</th><th>Note</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                      {loans.map((l) => (
+                        <tr key={l.id} style={{ opacity: l.settled ? 0.55 : 1 }}>
+                          <td>{l.date}</td>
+                          <td><span className={`tag ${l.direction === "lent" ? "tag-green" : "tag-red"}`}>{l.direction === "lent" ? "Lent To" : "Borrowed"}</span></td>
+                          <td><b>{l.person}</b></td>
+                          <td>{fmtPhp(l.amount)}</td>
+                          <td>{l.note || "—"}</td>
+                          <td>
+                            <button
+                              className={`tag ${l.settled ? "tag-green" : "tag-red"}`}
+                              style={{ border: "none", cursor: "pointer" }}
+                              onClick={() => setLoans((p) => p.map((x) => x.id === l.id ? { ...x, settled: !x.settled } : x))}
+                            >{l.settled ? "Settled" : "Unpaid"}</button>
+                          </td>
+                          <td><button className="btn-ghost" onClick={() => setLoans((p) => p.filter((x) => x.id !== l.id))}>✕</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
 
             {/* Customize Category, Source, Destination, Mode of Payment, App */}
             <section className="card">
@@ -1220,12 +1549,6 @@ export default function ChartsDashboard() {
         {/* HIGHLIGHTS TAB */}
         {tab === "lists" && listsSub === "highlights" && (
           <div className="page-stack">
-            <div className="page-header">
-              <div>
-                <h1>Daily Highlights — {selectedYear}</h1>
-                <p className="sub">Multiple highlights per day supported (one per line when editing).</p>
-              </div>
-            </div>
             <div className="page-stack">
               {yearDays.filter((d) => d.highlight && d.highlight.trim()).length === 0 ? (
                 <section className="card"><p className="sub">No highlights logged for {selectedYear} yet.</p></section>
@@ -1235,7 +1558,8 @@ export default function ChartsDashboard() {
                   .sort((a, b) => b.date.localeCompare(a.date))
                   .map((d) => {
                     const items = d.highlight.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-                    return (
+                  
+  return (
                       <section key={d.date} className="card">
                         <div className="card-head">
                           <h3>{formatBigDay(d.date)}</h3>
@@ -1258,10 +1582,6 @@ export default function ChartsDashboard() {
         {tab === "lists" && listsSub === "watchlist" && (
           <div className="page-stack">
             <div className="page-header">
-              <div>
-                <h1>Stuff I Want to Watch & Read</h1>
-                <p className="sub">Click a status pill to cycle between To Watch, Watching, and Done.</p>
-              </div>
               <div className="date-bar" style={{ flexWrap: "wrap" }}>
                 <input type="text" value={watchTitle} onChange={(e) => setWatchTitle(e.target.value)} placeholder="Title..." style={{ minWidth: 180 }} />
                 <select value={watchType} onChange={(e) => setWatchType(e.target.value as WatchItem["type"])} style={{ padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
@@ -1311,10 +1631,6 @@ export default function ChartsDashboard() {
         {tab === "lists" && listsSub === "preds" && (
           <div className="page-stack">
             <div className="page-header">
-              <div>
-                <h1>{selectedYear} Predictions</h1>
-                <p className="sub">Click a status pill to cycle between ..., YES, NO, and LMAO.</p>
-              </div>
               <div className="date-bar" style={{ flexWrap: "wrap" }}>
                 <input type="text" value={predText} onChange={(e) => setPredText(e.target.value)} placeholder="New prediction..." style={{ minWidth: 220 }} />
                 <button className="btn-primary" onClick={() => {
@@ -1325,31 +1641,35 @@ export default function ChartsDashboard() {
               </div>
             </div>
             <section className="card">
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead><tr><th>#</th><th>Prediction</th><th>Status</th><th></th></tr></thead>
-                  <tbody>
-                    {preds.map((pr, idx) => (
-                      <tr key={pr.id}>
-                        <td>{idx + 1}</td>
-                        <td><b>{pr.text}</b></td>
-                        <td>
-                          <button
-                            className={`tag ${pr.status === "YES" ? "tag-green" : "tag-red"}`}
-                            style={{ border: "none", cursor: "pointer" }}
-                            onClick={() => {
-                              const order: PredItem["status"][] = ["...", "YES", "NO", "LMAO"];
-                              const next = order[(order.indexOf(pr.status) + 1) % order.length];
-                              setPreds((p) => p.map((x) => x.id === pr.id ? { ...x, status: next } : x));
-                            }}
-                          >{pr.status}</button>
-                        </td>
-                        <td><button className="btn-ghost" onClick={() => setPreds((p) => p.filter((x) => x.id !== pr.id))}>✕</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              {preds.length === 0 ? (
+                <p className="sub">No predictions yet for {selectedYear}. Add one above to get started.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead><tr><th>#</th><th>Prediction</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                      {preds.map((pr, idx) => (
+                        <tr key={pr.id}>
+                          <td>{idx + 1}</td>
+                          <td><b>{pr.text}</b></td>
+                          <td>
+                            <button
+                              className={`tag ${pr.status === "YES" ? "tag-green" : "tag-red"}`}
+                              style={{ border: "none", cursor: "pointer" }}
+                              onClick={() => {
+                                const order: PredItem["status"][] = ["...", "YES", "NO", "LMAO"];
+                                const next = order[(order.indexOf(pr.status) + 1) % order.length];
+                                setPreds((p) => p.map((x) => x.id === pr.id ? { ...x, status: next } : x));
+                              }}
+                            >{pr.status}</button>
+                          </td>
+                          <td><button className="btn-ghost" onClick={() => setPreds((p) => p.filter((x) => x.id !== pr.id))}>✕</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </section>
           </div>
         )}
@@ -1384,9 +1704,9 @@ export default function ChartsDashboard() {
                     <small className="sub">(In − Out) / In</small>
                   </div>
                   <div className="vital-tile vt-amber">
-                    <span>Burn Rate / Day</span>
-                    <strong>{fmtPhp(derivedStats.burnRate)}</strong>
-                    <small className="sub">Avg spend per logged day</small>
+                    <span>Spent / Earned</span>
+                    <strong>{fmtPhp(kpis.totalOut)}</strong>
+                    <small className="sub">Earned: {fmtPhp(kpis.totalIn)}</small>
                   </div>
                   <div className="vital-tile vt-pink">
                     <span>Social Jetlag</span>
@@ -1396,7 +1716,7 @@ export default function ChartsDashboard() {
                   <div className="vital-tile vt-cyan">
                     <span>Productive : Leisure</span>
                     <strong>{derivedStats.prodRatio}x</strong>
-                    <small className="sub">(Work+Out) / Screens</small>
+                    <small className="sub">{derivedStats.noSpendDays} no-spend days</small>
                   </div>
                 </div>
                 <div className="grid-2-wide">
@@ -1481,7 +1801,7 @@ export default function ChartsDashboard() {
                   </div>
                   <div className="heatmap-scroll">
                     <div className="heatmap-grid">
-                      {yearDays.map((d) => (
+                      {fullYearHeatmap.map((d) => (
                         <div key={d.date} className={`heat-cell ${selectedDay?.date === d.date ? "selected" : ""}`} style={{ backgroundColor: getHeatColor(d) }} title={`${d.date}: ${d[heatMetric] ?? 0}`} onClick={() => setSelectedDay(d)} />
                       ))}
                     </div>
@@ -1828,29 +2148,39 @@ export default function ChartsDashboard() {
               <label className="field"><span>Note</span><input type="text" value={txDraft.note} onChange={(e) => setTxDraft({ ...txDraft, note: e.target.value })} placeholder="Coffee, Tricycle..." /></label>
             </div>
 
-            <div className="tag-section">
-              <span className="field-label">Category</span>
-              <div className="chip-group">{tags.categories.map((c) => <button key={c} className={`chip ${txDraft.category === c ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, category: c })}>{c}</button>)}</div>
-            </div>
-            <div className="tag-section">
-              <span className="field-label">{txDraft.type === "spending" ? "Deduct From Account" : "Add To Account"}</span>
-              <div className="chip-group">
-                {Array.from(new Set([...Object.keys(accounts), ...tags.sources])).map((s) => (
-                  <button key={s} className={`chip ${txDraft.source === s ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, source: s })}>{s}</button>
-                ))}
-              </div>
-            </div>
-            <div className="tag-section">
-              <span className="field-label">Mode of Payment</span>
-              <div className="chip-group">{(tags.modes || []).map((m) => <button key={m} className={`chip ${txDraft.mode === m ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, mode: m })}>{m}</button>)}</div>
-            </div>
-            <div className="tag-section">
-              <span className="field-label">Destination</span>
-              <div className="chip-group">{tags.destinations.map((d) => <button key={d} className={`chip ${txDraft.destination === d ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, destination: d })}>{d}</button>)}</div>
-            </div>
-            <div className="tag-section">
-              <span className="field-label">Application Used</span>
-              <div className="chip-group">{tags.apps.map((a) => <button key={a} className={`chip ${txDraft.app === a ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, app: a })}>{a}</button>)}</div>
+            <div className="grid-2-tight" style={{ marginBottom: 12 }}>
+              <label className="field">
+                <span>Category</span>
+                <select value={txDraft.category} onChange={(e) => setTxDraft({ ...txDraft, category: e.target.value })}>
+                  {tags.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>{txDraft.type === "spending" ? "Deduct From Account" : "Add To Account"}</span>
+                <select value={txDraft.source} onChange={(e) => setTxDraft({ ...txDraft, source: e.target.value })}>
+                  {Array.from(new Set([...Object.keys(accounts), ...tags.sources])).map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Destination</span>
+                <select value={txDraft.destination} onChange={(e) => setTxDraft({ ...txDraft, destination: e.target.value })}>
+                  {tags.destinations.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Mode of Payment</span>
+                <select value={txDraft.mode} onChange={(e) => setTxDraft({ ...txDraft, mode: e.target.value })}>
+                  {(tags.modes || []).map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Application Used</span>
+                <select value={txDraft.app} onChange={(e) => setTxDraft({ ...txDraft, app: e.target.value })}>
+                  {tags.apps.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </label>
             </div>
 
             <div className="add-tag-row">

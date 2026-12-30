@@ -98,10 +98,13 @@ export async function parseTrackerFile(file: File): Promise<ImportResult> {
           const app = String(ev.data?.app || ev.data?.title || "");
           const prev = byDate.get(date) || emptyDay(date);
           prev.pc = (prev.pc || 0) + mins;
+          if (!prev.appMinutes) prev.appMinutes = {};
+          if (app) prev.appMinutes[app] = (prev.appMinutes[app] || 0) + mins;
           if (GAME_REGEX.test(app)) {
             prev.gaming = (prev.gaming || 0) + mins;
           }
-          if (!prev.topApp && app) prev.topApp = app;
+          const topEntry = Object.entries(prev.appMinutes).sort((a, b) => b[1] - a[1])[0];
+          if (topEntry) prev.topApp = topEntry[0];
           byDate.set(date, prev);
         }
       }
@@ -135,6 +138,9 @@ export async function parseTrackerFile(file: File): Promise<ImportResult> {
       }
       if (!iso) continue;
 
+      const vNum = toNum(row[21]);
+      const is2027Layout = vNum === null && (toStr(row[21]) !== "" || toStr(row[24]) !== "");
+
       byDate.set(iso, {
         date: iso,
         sleepIn: toNum(row[6]),
@@ -152,9 +158,9 @@ export async function parseTrackerFile(file: File): Promise<ImportResult> {
         defecate: toNum(row[18]),
         cuomo: toNum(row[19]),
         alcohol: toNum(row[20]),
-        shed: toNum(row[21]),
-        topApp: toStr(row[22]),
-        highlight: toStr(row[25]),
+        shed: is2027Layout ? 0 : vNum,
+        topApp: is2027Layout ? toStr(row[21]) : toStr(row[22]),
+        highlight: is2027Layout ? toStr(row[24]) : toStr(row[25]),
       });
     }
   }
