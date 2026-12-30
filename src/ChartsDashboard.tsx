@@ -84,7 +84,7 @@ const STORAGE_PREDS = "daily_life_tracker_preds_v1";
 const STORAGE_LOANS = "daily_life_tracker_loans_v1";
 const STORAGE_PROPS = "daily_life_tracker_props_v1";
 
-interface PropertyItem { id: string; name: string; worth: number; }
+interface PropertyItem { id: string; name: string; acquiredDate: string; acquiredValue: number; worth: number; }
 
 interface WatchItem { id: string; title: string; type: "Series" | "Movie" | "Anime" | "Book"; status: "To Watch" | "Watching" | "Done"; }
 interface PredItem { id: string; text: string; status: "..." | "YES" | "NO" | "LMAO"; }
@@ -252,7 +252,12 @@ export default function ChartsDashboard() {
     return [];
   });
   const [propName, setPropName] = useState("");
+  const [propAcqDate, setPropAcqDate] = useState("");
+  const [propAcqVal, setPropAcqVal] = useState("");
   const [propWorth, setPropWorth] = useState("");
+  const [budgets, setBudgets] = useState<Record<string, number>>({ Food: 4000, Transportation: 2000, Bills: 2500, Tech: 3000 });
+  const [budgetCat, setBudgetCat] = useState("Food");
+  const [budgetLimit, setBudgetLimit] = useState("");
 
   // Today / Log state
   const [activeDate, setActiveDate] = useState("2026-12-30");
@@ -1300,6 +1305,45 @@ export default function ChartsDashboard() {
               </section>
             </div>
 
+            {/* Budget Tracker */}
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>Budget Tracker</h3>
+                  <p className="sub">Set monthly spending limits per category.</p>
+                </div>
+                <div className="date-bar" style={{ flexWrap: "wrap" }}>
+                  <select value={budgetCat} onChange={(e) => setBudgetCat(e.target.value)} style={{ width: 150 }}>
+                    {tags.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <input type="number" value={budgetLimit} onChange={(e) => setBudgetLimit(e.target.value)} placeholder="Limit ₱" style={{ width: 110 }} />
+                  <button type="button" className="btn-primary" onClick={() => {
+                    const lim = Number(budgetLimit);
+                    if (!budgetCat || !lim || lim <= 0) return;
+                    setBudgets((b) => ({ ...b, [budgetCat]: lim }));
+                    setBudgetLimit("");
+                  }}>Set Limit</button>
+                </div>
+              </div>
+              <div className="budget-list">
+                {Object.entries(budgets).map(([cat, limit]) => {
+                  const spent = yearTransactions.filter((t) => t.type === "spending" && t.category === cat).reduce((a, b) => a + b.amount, 0);
+                  const pct = Math.min(100, Math.round((spent / limit) * 100));
+                  return (
+                    <div key={cat} className="budget-item">
+                      <div className="budget-head">
+                        <span>{cat}</span>
+                        <span>{fmtPhp(spent)} / {fmtPhp(limit)} ({pct}%)</span>
+                      </div>
+                      <div className="progress-track">
+                        <div className={`progress-fill ${spent > limit ? "over" : ""}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
             {/* Properties (Assets) */}
             <section className="card">
               <div className="card-head">
@@ -1308,24 +1352,28 @@ export default function ChartsDashboard() {
                   <p className="sub">Included in your Total Net Worth above along with unpaid loans.</p>
                 </div>
                 <div className="date-bar" style={{ flexWrap: "wrap" }}>
-                  <input type="text" value={propName} onChange={(e) => setPropName(e.target.value)} placeholder="Property / Item..." style={{ width: 170 }} />
-                  <input type="number" value={propWorth} onChange={(e) => setPropWorth(e.target.value)} placeholder="Current Worth ₱" style={{ width: 140 }} />
+                  <input type="text" value={propName} onChange={(e) => setPropName(e.target.value)} placeholder="Property / Item..." style={{ width: 150 }} />
+                  <input type="date" value={propAcqDate} onChange={(e) => setPropAcqDate(e.target.value)} title="Date of Acquisition" />
+                  <input type="number" value={propAcqVal} onChange={(e) => setPropAcqVal(e.target.value)} placeholder="Acq. Value ₱" style={{ width: 115 }} />
+                  <input type="number" value={propWorth} onChange={(e) => setPropWorth(e.target.value)} placeholder="Current Worth ₱" style={{ width: 125 }} />
                   <button type="button" className="btn-primary" onClick={() => {
                     const w = Number(propWorth);
                     if (!propName.trim() || !w || w <= 0) return;
-                    setProperties((p) => [{ id: "pr" + Date.now(), name: propName.trim(), worth: w }, ...p]);
-                    setPropName(""); setPropWorth("");
+                    setProperties((p) => [{ id: "pr" + Date.now(), name: propName.trim(), acquiredDate: propAcqDate, acquiredValue: Number(propAcqVal || w), worth: w }, ...p]);
+                    setPropName(""); setPropAcqDate(""); setPropAcqVal(""); setPropWorth("");
                   }}>+ Add</button>
                 </div>
               </div>
               {properties.length > 0 && (
                 <div className="table-wrap">
                   <table className="data-table">
-                    <thead><tr><th>Property / Asset</th><th>Current Worth</th><th></th></tr></thead>
+                    <thead><tr><th>Property / Asset</th><th>Date Acquired</th><th>Value Upon Acquisition</th><th>Current Worth</th><th></th></tr></thead>
                     <tbody>
                       {properties.map((pr) => (
                         <tr key={pr.id}>
                           <td><b>{pr.name}</b></td>
+                          <td>{pr.acquiredDate || "—"}</td>
+                          <td>{fmtPhp(pr.acquiredValue || 0)}</td>
                           <td>{fmtPhp(pr.worth)}</td>
                           <td><button className="btn-ghost" onClick={() => setProperties((p) => p.filter((x) => x.id !== pr.id))}>✕</button></td>
                         </tr>
