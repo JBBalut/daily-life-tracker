@@ -1,0 +1,1876 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  ComposedChart,
+  ScatterChart,
+  Scatter,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from "recharts";
+import * as XLSX from "xlsx";
+import rawData from "./data/tracker2026.json";
+import { parseTrackerFile } from "./xlsxImport";
+
+export interface DayLog {
+  date: string;
+  sleepIn: number | null;
+  sleepOut: number | null;
+  weight: number | null;
+  sleep: number | null;
+  inflow: number | null;
+  outflow: number | null;
+  outside: number | null;
+  work: number | null;
+  mobile: number | null;
+  pc: number | null;
+  gaming: number | null;
+  shower: number | null;
+  defecate: number | null;
+  cuomo: number | null;
+  alcohol: number | null;
+  shed: number | null;
+  topApp: string;
+  highlight: string;
+}
+
+export interface Transaction {
+  id: string;
+  date: string;
+  type: "earning" | "spending";
+  amount: number;
+  category: string;
+  source: string;
+  destination: string;
+  mode: string;
+  person: string;
+  app: string;
+  note: string;
+}
+
+interface RecurringTemplate {
+  id: string;
+  label: string;
+  type: "earning" | "spending";
+  amount: number;
+  category: string;
+  source: string;
+  destination: string;
+  person: string;
+  app: string;
+}
+
+const STORAGE_DAYS = "daily_life_tracker_app_v1";
+const STORAGE_TX = "daily_life_tracker_tx_v1";
+const STORAGE_TAGS = "daily_life_tracker_tags_v1";
+const STORAGE_ACCOUNTS = "daily_life_tracker_accounts_v1";
+const STORAGE_TEMPLATES = "daily_life_tracker_templates_v1";
+const STORAGE_WATCH = "daily_life_tracker_watch_v1";
+const STORAGE_PREDS = "daily_life_tracker_preds_v1";
+
+interface WatchItem { id: string; title: string; type: "Series" | "Movie" | "Anime" | "Book"; status: "To Watch" | "Watching" | "Done"; }
+interface PredItem { id: string; text: string; status: "..." | "YES" | "NO" | "LMAO"; }
+
+const DEFAULT_WATCH: WatchItem[] = [
+  { id: "w1", title: "Boston Legal", type: "Series", status: "To Watch" },
+  { id: "w2", title: "Dexter", type: "Series", status: "To Watch" },
+  { id: "w3", title: "Severance", type: "Series", status: "To Watch" },
+  { id: "w4", title: "Attack on Titan", type: "Anime", status: "To Watch" },
+  { id: "w5", title: "The Godfather", type: "Movie", status: "To Watch" },
+  { id: "w6", title: "White Nights", type: "Book", status: "Done" },
+];
+
+const DEFAULT_PREDS: PredItem[] = [
+  { id: "p1", text: "I hit 1K Subscribers", status: "YES" },
+  { id: "p2", text: "I get cum laude or higher", status: "YES" },
+  { id: "p3", text: "Employed by EOY (Full-time)", status: "..." },
+  { id: "p4", text: "Get my driver's license (Motorcycle)", status: "..." },
+  { id: "p5", text: "Get 100K in savings", status: "YES" },
+];
+
+const DEFAULT_ACCOUNTS: Record<string, number> = { Landbank: 51000, GCash: 42000, BPI: 2000, Cash: 3000 };
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const PIE_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6", "#f97316"];
+
+type MainTab = "today" | "money" | "analytics" | "lists";
+type ListsSub = "highlights" | "watchlist" | "preds";
+type AnalyticsSub = "overview" | "monthly" | "weekly" | "daily" | "sheet" | "rectify";
+type MetricKey = "sleep" | "inflow" | "outflow" | "work" | "outside" | "mobile" | "pc" | "gaming";
+type HeatMetric = "sleep" | "gaming" | "outflow" | "alcohol";
+
+const METRICS: { key: MetricKey; label: string; short: string; color: string }[] = [
+  { key: "sleep", label: "Sleep (min)", short: "Sleep", color: "#10b981" },
+  { key: "inflow", label: "Money In (₱)", short: "Inflow", color: "#0ea5e9" },
+  { key: "outflow", label: "Money Out (₱)", short: "Outflow", color: "#f43f5e" },
+  { key: "work", label: "School/Work (min)", short: "Work", color: "#3b82f6" },
+  { key: "outside", label: "Outside (min)", short: "Outside", color: "#f59e0b" },
+  { key: "mobile", label: "Mobile (min)", short: "Mobile", color: "#ec4899" },
+  { key: "pc", label: "PC (min)", short: "PC", color: "#8b5cf6" },
+  { key: "gaming", label: "Gaming (min)", short: "Gaming", color: "#f97316" },
+];
+
+const APP_OPTIONS = ["YouTube", "Facebook", "TikTok", "DaVinci Resolve", "Coding", "Stardew Valley", "Valorant", "Messenger", "X", "Other"];
+
+const DEFAULT_TAGS = {
+  categories: ["Food", "Transportation", "Tech", "Bills", "Personal Needs", "Apparel", "Gift", "Salary", "Allowance", "Side Gig"],
+  sources: ["GCash", "BPI", "Landbank", "Cash", "Card", "DOST", "Employer"],
+  destinations: ["Merchant / Store", "Commute", "Savings", "Family", "Online", "Bills"],
+  modes: ["Cash", "GCash", "Maya", "Card", "Bank Transfer"],
+  apps: ["GCash", "Maya", "BPI App", "Shopee", "Grab", "Cash (None)"],
+};
+
+const DEFAULT_TX: Transaction[] = [
+  { id: "tx1", date: "2026-12-14", type: "earning", amount: 18000, category: "Salary", source: "Landbank", destination: "Savings", mode: "Bank Transfer", person: "Employer", app: "BPI App", note: "Monthly salary" },
+  { id: "tx2", date: "2026-12-26", type: "spending", amount: 480, category: "Food", source: "Cash", destination: "Merchant / Store", mode: "Cash", person: "Self", app: "Cash (None)", note: "Dinner out" },
+  { id: "tx3", date: "2026-12-30", type: "spending", amount: 85, category: "Food", source: "GCash", destination: "Merchant / Store", mode: "GCash", person: "Self", app: "GCash", note: "Iced coffee" },
+];
+
+const RECURRING_TEMPLATES: RecurringTemplate[] = [
+  { id: "r1", label: "Monthly Salary (+₱18k)", type: "earning", amount: 18000, category: "Salary", source: "Landbank", destination: "Savings", person: "Employer", app: "BPI App" },
+  { id: "r2", label: "YouTube Premium (-₱186)", type: "spending", amount: 186, category: "Bills", source: "GCash", destination: "Online", person: "Google", app: "GCash" },
+  { id: "r3", label: "Google Drive 100GB (-₱169)", type: "spending", amount: 169, category: "Bills", source: "GCash", destination: "Online", person: "Google", app: "GCash" },
+  { id: "r4", label: "Tricycle Commute (-₱30)", type: "spending", amount: 30, category: "Transportation", source: "Cash", destination: "Commute", person: "Toda", app: "Cash (None)" },
+];
+
+const Icon = {
+  sun: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>,
+  moon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>,
+  cal: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
+  wallet: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>,
+  chart: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>,
+  check: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>,
+  upload: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>,
+  download: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>,
+  plus: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
+};
+
+function fmtPhp(n: number) {
+  return "₱" + Math.round(n).toLocaleString("en-PH");
+}
+function fmtHours(mins: number) {
+  return (mins / 60).toFixed(1) + "h";
+}
+function shiftDate(dateStr: string, delta: number) {
+  const [y, m, day] = dateStr.split("-").map(Number);
+  const d = new Date(y, m - 1, day);
+  d.setDate(d.getDate() + delta);
+  const yy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+function formatBigDay(dateStr: string) {
+  const [y, m, day] = dateStr.split("-").map(Number);
+  const d = new Date(y, m - 1, day);
+  return d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+}
+function emptyDay(date: string): DayLog {
+  return {
+    date, sleepIn: null, sleepOut: null, weight: null, sleep: null,
+    inflow: 0, outflow: 0, outside: 0, work: 0, mobile: 0, pc: 0, gaming: 0,
+    shower: 0, defecate: 0, cuomo: 0, alcohol: 0, shed: 0, topApp: "", highlight: "",
+  };
+}
+
+export default function ChartsDashboard() {
+  const [daysData, setDaysData] = useState<DayLog[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_DAYS); if (s) return JSON.parse(s); } catch {}
+    return rawData as DayLog[];
+  });
+  const [transactions, setTransactions] = useState<Transaction[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_TX); if (s) return JSON.parse(s); } catch {}
+    return DEFAULT_TX;
+  });
+  const [tags, setTags] = useState<typeof DEFAULT_TAGS>(() => {
+    try { const s = localStorage.getItem(STORAGE_TAGS); if (s) return JSON.parse(s); } catch {}
+    return DEFAULT_TAGS;
+  });
+  const [accounts, setAccounts] = useState<Record<string, number>>(() => {
+    try { const s = localStorage.getItem(STORAGE_ACCOUNTS); if (s) return JSON.parse(s); } catch {}
+    return DEFAULT_ACCOUNTS;
+  });
+  const [newAccName, setNewAccName] = useState("");
+  const [newAccBal, setNewAccBal] = useState("");
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [templates, setTemplates] = useState<RecurringTemplate[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_TEMPLATES); if (s) return JSON.parse(s); } catch {}
+    return RECURRING_TEMPLATES;
+  });
+  const [tplModalOpen, setTplModalOpen] = useState(false);
+  const [tplDraft, setTplDraft] = useState<Omit<RecurringTemplate, "id">>({
+    label: "", type: "spending", amount: 0,
+    category: "Food", source: "Cash", destination: "Merchant / Store",
+    person: "", app: "Cash (None)",
+  });
+  const [scrubberRange, setScrubberRange] = useState<"week" | "month">("month");
+  const [scrubberMetric, setScrubberMetric] = useState<MetricKey>("sleep");
+  const [sheetMonth, setSheetMonth] = useState<number | "all">(11);
+
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [tab, setTab] = useState<MainTab>("today");
+  const [subTab, setSubTab] = useState<AnalyticsSub>("overview");
+  const [listsSub, setListsSub] = useState<ListsSub>("highlights");
+  const [manageMoneyOpen, setManageMoneyOpen] = useState(false);
+  const [selectedYear, setSelectedYear] = useState<string>("2026");
+  const [importError, setImportError] = useState("");
+  const [quickModalOpen, setQuickModalOpen] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState("");
+  const [txSearch, setTxSearch] = useState("");
+  const [txFromDate, setTxFromDate] = useState("");
+  const [txToDate, setTxToDate] = useState("");
+  const [watchList, setWatchList] = useState<WatchItem[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_WATCH); if (s) return JSON.parse(s); } catch {}
+    return DEFAULT_WATCH;
+  });
+  const [watchTitle, setWatchTitle] = useState("");
+  const [watchType, setWatchType] = useState<WatchItem["type"]>("Movie");
+  const [preds, setPreds] = useState<PredItem[]>(() => {
+    try { const s = localStorage.getItem(STORAGE_PREDS); if (s) return JSON.parse(s); } catch {}
+    return DEFAULT_PREDS;
+  });
+  const [predText, setPredText] = useState("");
+
+  // Today / Log state
+  const [activeDate, setActiveDate] = useState("2026-12-30");
+  const [draft, setDraft] = useState<DayLog>(() => (rawData as DayLog[]).find((d) => d.date === "2026-12-30") || emptyDay("2026-12-30"));
+  const [saveMsg, setSaveMsg] = useState("");
+
+  // Money form state
+  const [txDraft, setTxDraft] = useState<Omit<Transaction, "id">>({
+    date: "2026-12-30", type: "spending", amount: 0,
+    category: "Food", source: "GCash", destination: "Merchant / Store",
+    mode: "GCash", person: "", app: "GCash", note: "",
+  });
+  const [newTagText, setNewTagText] = useState("");
+  const [newTagGroup, setNewTagGroup] = useState<keyof typeof DEFAULT_TAGS>("categories");
+
+  // Analytics state
+  const [barMetric, setBarMetric] = useState<MetricKey>("sleep");
+  const [heatMetric, setHeatMetric] = useState<HeatMetric>("sleep");
+  const [selectedMonthIdx, setSelectedMonthIdx] = useState(11);
+  const [dailyMetric, setDailyMetric] = useState<MetricKey>("sleep");
+  const [selectedDay, setSelectedDay] = useState<DayLog | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
+  useEffect(() => { localStorage.setItem(STORAGE_DAYS, JSON.stringify(daysData)); }, [daysData]);
+  useEffect(() => { localStorage.setItem(STORAGE_TX, JSON.stringify(transactions)); }, [transactions]);
+  useEffect(() => { localStorage.setItem(STORAGE_TAGS, JSON.stringify(tags)); }, [tags]);
+  useEffect(() => { localStorage.setItem(STORAGE_ACCOUNTS, JSON.stringify(accounts)); }, [accounts]);
+  useEffect(() => { localStorage.setItem(STORAGE_TEMPLATES, JSON.stringify(templates)); }, [templates]);
+  useEffect(() => { localStorage.setItem(STORAGE_WATCH, JSON.stringify(watchList)); }, [watchList]);
+  useEffect(() => { localStorage.setItem(STORAGE_PREDS, JSON.stringify(preds)); }, [preds]);
+
+  useEffect(() => {
+    const found = daysData.find((d) => d.date === activeDate);
+    setDraft(found ? { ...found } : emptyDay(activeDate));
+    setSaveMsg("");
+  }, [activeDate, daysData]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setQuickModalOpen(false);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveDraft();
+      }
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (tab === "today" && e.key === "ArrowLeft") setActiveDate((d) => shiftDate(d, -1));
+      if (tab === "today" && e.key === "ArrowRight") setActiveDate((d) => shiftDate(d, 1));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const saveDraft = () => {
+    setDaysData((prev) => {
+      const idx = prev.findIndex((d) => d.date === draft.date);
+      const next = [...prev];
+      if (idx >= 0) next[idx] = { ...draft };
+      else next.push({ ...draft });
+      return next.sort((a, b) => a.date.localeCompare(b.date));
+    });
+    setSaveMsg(`Saved ${draft.date}`);
+  };
+
+  const updateInlineCell = (date: string, key: keyof DayLog, val: string) => {
+    setDaysData((prev) =>
+      prev.map((d) => {
+        if (d.date !== date) return d;
+        if (key === "topApp" || key === "highlight") return { ...d, [key]: val };
+        return { ...d, [key]: val === "" ? null : Number(val) };
+      })
+    );
+  };
+
+  const addTransaction = (closeModal = false) => {
+    if (!txDraft.amount || txDraft.amount <= 0) return;
+    setTransactions((prev) => [{ id: "tx" + Date.now(), ...txDraft }, ...prev]);
+    setTxDraft((prev) => ({ ...prev, amount: 0, note: "" }));
+    if (closeModal) setQuickModalOpen(false);
+  };
+
+  const applyTemplate = (tpl: RecurringTemplate) => {
+    setTransactions((prev) => [{
+      id: "tx" + Date.now(),
+      date: activeDate,
+      type: tpl.type,
+      amount: tpl.amount,
+      category: tpl.category,
+      source: tpl.source,
+      destination: tpl.destination,
+      mode: tpl.app === "Cash (None)" ? "Cash" : tpl.source,
+      person: tpl.person,
+      app: tpl.app,
+      note: tpl.label,
+    }, ...prev]);
+  };
+
+  const addCustomTag = () => {
+    const val = newTagText.trim();
+    if (!val) return;
+    if (!tags[newTagGroup].includes(val)) setTags({ ...tags, [newTagGroup]: [...tags[newTagGroup], val] });
+    setNewTagText("");
+  };
+
+  const dayLineItems = useMemo(
+    () => transactions.filter((t) => t.date === activeDate),
+    [transactions, activeDate]
+  );
+
+  const watchStats = useMemo(() => {
+    const idx = daysData.findIndex((d) => d.date === activeDate);
+    const recent = idx >= 0 ? daysData.slice(Math.max(0, idx - 6), idx + 1) : daysData.slice(-7);
+    const sleep7 = recent.filter((d) => d.sleep && d.sleep > 0);
+    const avgSleep7 = sleep7.length ? Math.round(sleep7.reduce((a, b) => a + (b.sleep || 0), 0) / sleep7.length) : 0;
+    let streak = 0;
+    for (let i = daysData.length - 1; i >= 0; i--) {
+      if (daysData[i].sleep && (daysData[i].sleep || 0) > 0) streak++;
+      else break;
+    }
+    const sleepPct = Math.min(100, Math.round(((draft.sleep || 0) / 420) * 100));
+    const activePct = Math.min(100, Math.round((((draft.work || 0) + (draft.outside || 0)) / 480) * 100));
+    const screenPct = Math.min(100, Math.round((((draft.mobile || 0) + (draft.pc || 0)) / 480) * 100));
+    return { avgSleep7, streak, sleepPct, activePct, screenPct };
+  }, [daysData, activeDate, draft]);
+
+  const scrubberDays = useMemo(() => {
+    const count = scrubberRange === "week" ? 7 : 28;
+    const out: (DayLog & { label: string })[] = [];
+    for (let i = count - 1; i >= 0; i--) {
+      const dt = shiftDate(activeDate, -i);
+      const found = daysData.find((d) => d.date === dt) || emptyDay(dt);
+      out.push({ ...found, label: dt.slice(5) });
+    }
+    return out;
+  }, [daysData, activeDate, scrubberRange]);
+
+  const scrubberMax = useMemo(() => {
+    let m = 1;
+    for (const d of scrubberDays) {
+      const v = Number(d[scrubberMetric] || 0);
+      if (v > m) m = v;
+    }
+    return m;
+  }, [scrubberDays, scrubberMetric]);
+
+  const weeklyOverview = useMemo(() => {
+    const getWeek = (offsetEnd: number) => {
+      const list = Array.from({ length: 7 }, (_, i) => {
+        const dt = shiftDate(activeDate, offsetEnd + i - 6);
+        return daysData.find((d) => d.date === dt) || emptyDay(dt);
+      });
+      const sleepDays = list.filter((d) => d.sleep && d.sleep > 0);
+      return {
+        avgSleep: sleepDays.length ? Math.round(sleepDays.reduce((a, b) => a + (b.sleep || 0), 0) / sleepDays.length) : 0,
+        work: list.reduce((a, b) => a + (b.work || 0), 0),
+        outside: list.reduce((a, b) => a + (b.outside || 0), 0),
+        mobile: list.reduce((a, b) => a + (b.mobile || 0), 0),
+        pc: list.reduce((a, b) => a + (b.pc || 0), 0),
+        gaming: list.reduce((a, b) => a + (b.gaming || 0), 0),
+        inflow: list.reduce((a, b) => a + (b.inflow || 0), 0),
+        outflow: list.reduce((a, b) => a + (b.outflow || 0), 0),
+      };
+    };
+    const cur = getWeek(0);
+    const prev = getWeek(-7);
+    return {
+      ...cur,
+      dSleep: cur.avgSleep - prev.avgSleep,
+      dWorkOut: (cur.work + cur.outside) - (prev.work + prev.outside),
+      dScreen: (cur.mobile + cur.pc) - (prev.mobile + prev.pc),
+      dNet: (cur.inflow - cur.outflow) - (prev.inflow - prev.outflow),
+    };
+  }, [daysData, activeDate]);
+
+  const filteredTx = useMemo(() => {
+    return transactions.filter((t) => {
+      if (txFromDate && t.date < txFromDate) return false;
+      if (txToDate && t.date > txToDate) return false;
+      if (!txSearch.trim()) return true;
+      const q = txSearch.toLowerCase();
+      return [t.category, t.source, t.destination, t.person, t.app, t.note, t.date].some((f) => (f || "").toLowerCase().includes(q));
+    });
+  }, [transactions, txFromDate, txToDate, txSearch]);
+
+  const filteredTxTotals = useMemo(() => {
+    const inSum = filteredTx.filter((t) => t.type === "earning").reduce((a, b) => a + b.amount, 0);
+    const outSum = filteredTx.filter((t) => t.type === "spending").reduce((a, b) => a + b.amount, 0);
+    return { inSum, outSum, net: inSum - outSum };
+  }, [filteredTx]);
+
+  const accountBalances = useMemo(() => {
+    const base: Record<string, number> = { ...accounts };
+    for (const t of transactions) {
+      if (!(t.source in base)) base[t.source] = 0;
+      base[t.source] += t.type === "earning" ? t.amount : -t.amount;
+    }
+    return Object.entries(base);
+  }, [accounts, transactions]);
+
+  const totalNetWorth = useMemo(
+    () => accountBalances.reduce((sum, [, bal]) => sum + bal, 0),
+    [accountBalances]
+  );
+
+  const availableYears = useMemo(() => {
+    const yrs = new Set<string>(["2026", "2027"]);
+    for (const d of daysData) if (d.date.length >= 4) yrs.add(d.date.slice(0, 4));
+    for (const t of transactions) if (t.date.length >= 4) yrs.add(t.date.slice(0, 4));
+    return Array.from(yrs).sort();
+  }, [daysData, transactions]);
+
+  const yearDays = useMemo(
+    () => daysData.filter((d) => d.date.startsWith(selectedYear)),
+    [daysData, selectedYear]
+  );
+
+  const yearTransactions = useMemo(
+    () => transactions.filter((t) => t.date.startsWith(selectedYear)),
+    [transactions, selectedYear]
+  );
+
+  const sheetRows = useMemo(() => {
+    if (sheetMonth === "all") return yearDays;
+    const mm = String(sheetMonth + 1).padStart(2, "0");
+    return yearDays.filter((d) => d.date.slice(5, 7) === mm);
+  }, [yearDays, sheetMonth]);
+
+  const derivedStats = useMemo(() => {
+    const totalIn = yearDays.reduce((a, b) => a + (b.inflow || 0), 0);
+    const totalOut = yearDays.reduce((a, b) => a + (b.outflow || 0), 0);
+    const savingsRate = totalIn > 0 ? Math.round(((totalIn - totalOut) / totalIn) * 100) : 0;
+    const burnRate = yearDays.length > 0 ? Math.round(totalOut / yearDays.length) : 0;
+
+    let wdIn = 0, wdN = 0, weIn = 0, weN = 0;
+    let prod = 0, leisure = 0;
+    for (const d of yearDays) {
+      if (d.sleepIn !== null) {
+        const [y, m, day] = d.date.split("-").map(Number);
+        const dow = new Date(y, m - 1, day).getDay();
+        if (dow === 0 || dow === 6) { weIn += d.sleepIn; weN++; }
+        else { wdIn += d.sleepIn; wdN++; }
+      }
+      prod += (d.work || 0) + (d.outside || 0);
+      leisure += (d.mobile || 0) + (d.pc || 0) + (d.gaming || 0);
+    }
+    const socialJetlag = (wdN > 0 && weN > 0) ? Math.round(Math.abs(weIn / weN - wdIn / wdN)) : 0;
+    const prodRatio = leisure > 0 ? (prod / leisure).toFixed(2) : "—";
+    return { savingsRate, burnRate, socialJetlag, prodRatio };
+  }, [yearDays]);
+
+  const issues = useMemo(() => {
+    const list: { date: string; reasons: string[] }[] = [];
+    for (const d of yearDays) {
+      const r: string[] = [];
+      if (d.sleep === null || d.sleep <= 0) r.push("Missing sleep");
+      else if (d.sleep < 120 || d.sleep > 900) r.push(`Unusual sleep (${d.sleep}m)`);
+      if (d.mobile === null) r.push("Missing mobile time");
+      if (d.pc === null) r.push("Missing PC time");
+      if (r.length > 0) list.push({ date: d.date, reasons: r });
+    }
+    return list;
+  }, [yearDays]);
+
+  const { monthly, kpis, timePie, appsPie, spendByCatPie, earnBySourcePie } = useMemo(() => {
+    const buckets = Array.from({ length: 12 }, (_, i) => ({
+      mIdx: i, month: MONTHS[i], n: 0,
+      sleepSum: 0, sleepN: 0, sleepInSum: 0, sleepInN: 0, sleepOutSum: 0, sleepOutN: 0,
+      inflow: 0, outflow: 0, outsideSum: 0, workSum: 0,
+      mobileSum: 0, mobileN: 0, pcSum: 0, pcN: 0, gamingSum: 0,
+    }));
+    let totalSleep = 0, sleepN = 0, totalIn = 0, totalOut = 0, totalGaming = 0;
+    let totalWork = 0, totalOutside = 0, totalMobile = 0, totalPc = 0;
+    const appCounts = new Map<string, number>();
+
+    for (const d of yearDays) {
+      const mIdx = Number(d.date.slice(5, 7)) - 1;
+      const b = buckets[mIdx];
+      if (!b) continue;
+      b.n++;
+      if (d.sleep && d.sleep > 0) { b.sleepSum += d.sleep; b.sleepN++; totalSleep += d.sleep; sleepN++; }
+      if (d.sleepIn !== null) { b.sleepInSum += d.sleepIn; b.sleepInN++; }
+      if (d.sleepOut !== null) { b.sleepOutSum += d.sleepOut; b.sleepOutN++; }
+      if (d.inflow) { b.inflow += d.inflow; totalIn += d.inflow; }
+      if (d.outflow) { b.outflow += d.outflow; totalOut += d.outflow; }
+      if (d.outside) { b.outsideSum += d.outside; totalOutside += d.outside; }
+      if (d.work) { b.workSum += d.work; totalWork += d.work; }
+      if (d.mobile && d.mobile > 0) { b.mobileSum += d.mobile; b.mobileN++; totalMobile += d.mobile; }
+      if (d.pc && d.pc > 0) { b.pcSum += d.pc; b.pcN++; totalPc += d.pc; }
+      if (d.gaming) { b.gamingSum += d.gaming; totalGaming += d.gaming; }
+      if (d.topApp) appCounts.set(d.topApp, (appCounts.get(d.topApp) || 0) + 1);
+    }
+
+    let runningNet = 0;
+    const monthlyRows = buckets.map((b) => {
+      runningNet += b.inflow - b.outflow;
+      const avg = (sum: number, cnt: number) => (cnt > 0 ? Math.round(sum / cnt) : 0);
+      return {
+        mIdx: b.mIdx, month: b.month, days: b.n,
+        sleep: avg(b.sleepSum, b.sleepN), sleepIn: avg(b.sleepInSum, b.sleepInN), sleepOut: avg(b.sleepOutSum, b.sleepOutN),
+        inflow: Math.round(b.inflow), outflow: Math.round(b.outflow), runningNet: Math.round(runningNet),
+        outside: Math.round(b.outsideSum), work: Math.round(b.workSum),
+        mobile: avg(b.mobileSum, b.mobileN), pc: avg(b.pcSum, b.pcN), gaming: Math.round(b.gamingSum),
+      };
+    });
+
+    const spendCat = new Map<string, number>();
+    const earnSrc = new Map<string, number>();
+    for (const t of yearTransactions) {
+      if (t.type === "spending") spendCat.set(t.category, (spendCat.get(t.category) || 0) + t.amount);
+      else earnSrc.set(t.source, (earnSrc.get(t.source) || 0) + t.amount);
+    }
+
+    return {
+      monthly: monthlyRows,
+      kpis: { avgSleep: sleepN ? Math.round(totalSleep / sleepN) : 0, totalIn, totalOut, net: totalIn - totalOut, totalGaming },
+      timePie: [
+        { name: "Sleep", value: Math.round(totalSleep / 60) },
+        { name: "Work", value: Math.round(totalWork / 60) },
+        { name: "Outside", value: Math.round(totalOutside / 60) },
+        { name: "Mobile", value: Math.round(totalMobile / 60) },
+        { name: "PC", value: Math.round(totalPc / 60) },
+        { name: "Gaming", value: Math.round(totalGaming / 60) },
+      ].filter((x) => x.value > 0),
+      appsPie: [...appCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, value]) => ({ name, value })),
+      spendByCatPie: [...spendCat.entries()].map(([name, value]) => ({ name, value })),
+      earnBySourcePie: [...earnSrc.entries()].map(([name, value]) => ({ name, value })),
+    };
+  }, [yearDays, yearTransactions]);
+
+  const monthDays = useMemo(() => {
+    const mm = String(selectedMonthIdx + 1).padStart(2, "0");
+    return yearDays.filter((d) => d.date.slice(5, 7) === mm).map((d) => ({ ...d, dayNum: d.date.slice(8, 10) }));
+  }, [yearDays, selectedMonthIdx]);
+
+  const heatMax = useMemo(() => {
+    let m = 1;
+    for (const d of yearDays) { const v = Number(d[heatMetric] || 0); if (v > m) m = v; }
+    return m;
+  }, [yearDays, heatMetric]);
+
+  const getHeatColor = (d: DayLog) => {
+    const v = Number(d[heatMetric] || 0);
+    if (v <= 0) return theme === "light" ? "#e4e4e7" : "#27272a";
+    const ratio = Math.min(1, v / heatMax);
+    if (heatMetric === "outflow" || heatMetric === "alcohol") {
+      return ratio < 0.25 ? "#fecaca" : ratio < 0.5 ? "#f87171" : ratio < 0.75 ? "#ef4444" : "#b91c1c";
+    }
+    if (heatMetric === "gaming") {
+      return ratio < 0.25 ? "#fed7aa" : ratio < 0.5 ? "#fb923c" : ratio < 0.75 ? "#f97316" : "#c2410c";
+    }
+    return ratio < 0.25 ? "#a7f3d0" : ratio < 0.5 ? "#34d399" : ratio < 0.75 ? "#10b981" : "#047857";
+  };
+
+  const handleFile = async (file: File) => {
+    setImportError("");
+    try {
+      const res = await parseTrackerFile(file);
+      if (res.days.length === 0) { setImportError("No daily log rows found."); return; }
+      if (res.mode === "replace") {
+        setDaysData(res.days);
+      } else {
+        setDaysData((prev) => {
+          const map = new Map(prev.map((d) => [d.date, { ...d }]));
+          for (const inc of res.days) {
+            const cur = map.get(inc.date) || emptyDay(inc.date);
+            if (res.mode === "merge-sleep") {
+              cur.sleep = inc.sleep;
+              cur.sleepIn = inc.sleepIn;
+              cur.sleepOut = inc.sleepOut;
+            } else if (res.mode === "merge-aw") {
+              cur.pc = (cur.pc || 0) + (inc.pc || 0);
+              cur.gaming = (cur.gaming || 0) + (inc.gaming || 0);
+              if (!cur.topApp && inc.topApp) cur.topApp = inc.topApp;
+            }
+            map.set(inc.date, cur);
+          }
+          return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
+        });
+      }
+      setSaveMsg(`Imported ${res.days.length} days from ${file.name}`);
+      setSelectedDay(null);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "Failed to parse file.");
+    }
+  };
+
+  const exportXlsx = () => {
+    const ws = XLSX.utils.json_to_sheet(daysData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Daily Logs");
+    XLSX.writeFile(wb, "2026-daily-life-tracker-edited.xlsx");
+  };
+
+  const resetToZero = () => {
+    if (resetConfirmText !== "Delete Daily Life Tracker") return;
+    setDaysData([]);
+    setTransactions([]);
+    setAccounts({});
+    setSelectedDay(null);
+    setDraft(emptyDay(activeDate));
+    setSaveMsg("All data reset to zero.");
+    setResetConfirmText("");
+    setResetModalOpen(false);
+  };
+
+  const gridStroke = theme === "light" ? "#e4e4e7" : "#27272a";
+  const axisStroke = theme === "light" ? "#71717a" : "#a1a1aa";
+  const tooltipStyle = {
+    background: theme === "light" ? "#ffffff" : "#18181b",
+    border: `1px solid ${gridStroke}`,
+    borderRadius: 12,
+    color: theme === "light" ? "#09090b" : "#fafafa",
+  };
+
+  const activeBarMeta = METRICS.find((m) => m.key === barMetric) || METRICS[0];
+  const activeDailyMeta = METRICS.find((m) => m.key === dailyMetric) || METRICS[0];
+
+  const numInput = (label: string, key: keyof DayLog, step = "1") => (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type="number"
+        step={step}
+        value={(draft[key] as number | null) ?? ""}
+        onChange={(e) => setDraft({ ...draft, [key]: e.target.value === "" ? null : Number(e.target.value) })}
+      />
+    </label>
+  );
+
+  const counterBox = (label: string, key: "shower" | "defecate" | "cuomo" | "alcohol" | "shed") => {
+    const val = Number(draft[key] || 0);
+    return (
+      <div className="counter-box">
+        <span>{label}</span>
+        <div className="counter-row">
+          <button type="button" className="step-btn" onClick={() => setDraft({ ...draft, [key]: Math.max(0, val - 1) })}>−</button>
+          <strong>{val}</strong>
+          <button type="button" className="step-btn" onClick={() => setDraft({ ...draft, [key]: val + 1 })}>+</button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <span className="brand-dot" />
+            <span className="brand-name">Brian Balut - Life Tracker</span>
+            <select
+              className="brand-year"
+              value={selectedYear}
+              onChange={(e) => {
+                const yr = e.target.value;
+                setSelectedYear(yr);
+                setActiveDate((prev) => `${yr}${prev.slice(4)}`);
+              }}
+              aria-label="Select year"
+              style={{ border: "1px solid var(--border)", cursor: "pointer", fontWeight: 600 }}
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>{yr}</option>
+              ))}
+            </select>
+          </div>
+
+          <nav className="top-nav">
+            <button className={`top-tab ${tab === "today" ? "active" : ""}`} onClick={() => setTab("today")}>{Icon.cal} Today</button>
+            <button className={`top-tab ${tab === "money" ? "active" : ""}`} onClick={() => setTab("money")}>{Icon.wallet} Money</button>
+            <button className={`top-tab ${tab === "analytics" ? "active" : ""}`} onClick={() => setTab("analytics")}>{Icon.chart} Analytics</button>
+            <button className={`top-tab ${tab === "lists" ? "active" : ""}`} onClick={() => setTab("lists")}>{Icon.check} Lists</button>
+          </nav>
+
+          <div className="top-actions">
+            <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.json,.db" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
+            <button className="btn-ghost icon-btn" onClick={() => fileInputRef.current?.click()}>{Icon.upload} Import</button>
+            <button className="btn-ghost icon-btn" onClick={exportXlsx}>{Icon.download} Export</button>
+            <button className="btn-ghost icon-btn" style={{ color: "var(--red)" }} onClick={() => { setResetConfirmText(""); setResetModalOpen(true); }}>Reset</button>
+            <button className="btn-outline icon-btn" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
+              {theme === "light" ? Icon.moon : Icon.sun}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="container">
+        {importError && <div className="alert-error">{importError}</div>}
+
+        {/* TODAY (APPLE HEALTH BENTO) */}
+        {tab === "today" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1 style={{ fontSize: "1.9rem", lineHeight: 1.15 }}>{formatBigDay(activeDate)}</h1>
+                <p className="sub">Daily check-in, manual totals, and quick line items.</p>
+              </div>
+              <div className="date-bar">
+                <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, -1))} title="Previous day (←)">‹</button>
+                <input type="date" value={activeDate} onChange={(e) => setActiveDate(e.target.value)} />
+                <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, 1))} title="Next day (→)">›</button>
+                <button className="btn-ghost" onClick={() => {
+                  const todayIso = new Date().toISOString().slice(0, 10);
+                  setSelectedYear(todayIso.slice(0, 4));
+                  setActiveDate(todayIso);
+                }}>Today</button>
+                <button className="btn-primary" onClick={saveDraft} title="Ctrl+S">Save Day</button>
+              </div>
+            </div>
+            <div className="chip-group" aria-label="Quick jump to month">
+              {MONTHS.map((m, i) => {
+                const mm = String(i + 1).padStart(2, "0");
+                const isActive = activeDate.startsWith(`${selectedYear}-${mm}`);
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`chip ${isActive ? "active" : ""}`}
+                    onClick={() => setActiveDate(`${selectedYear}-${mm}-01`)}
+                  >
+                    {m}
+                  </button>
+                );
+              })}
+            </div>
+            {saveMsg && <div className="toast">{saveMsg}</div>}
+
+            {/* ActivityWatch-style Mini Bar Scrubber */}
+            <section className="card scrubber-card">
+              <div className="scrubber-head">
+                <div className="date-bar">
+                  <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, scrubberRange === "week" ? -7 : -28))}>‹</button>
+                  <div className="seg-control">
+                    <button className={`seg-btn ${scrubberRange === "week" ? "active" : ""}`} onClick={() => setScrubberRange("week")}>Week</button>
+                    <button className={`seg-btn ${scrubberRange === "month" ? "active" : ""}`} onClick={() => setScrubberRange("month")}>Month</button>
+                  </div>
+                  <button className="btn-outline" onClick={() => setActiveDate(shiftDate(activeDate, scrubberRange === "week" ? 7 : 28))}>›</button>
+                </div>
+                <div className="chip-group">
+                  {(["sleep", "work", "mobile", "pc", "gaming", "outflow"] as MetricKey[]).map((mk) => (
+                    <button key={mk} type="button" className={`chip ${scrubberMetric === mk ? "active" : ""}`} onClick={() => setScrubberMetric(mk)}>
+                      {METRICS.find((m) => m.key === mk)?.short}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="scrubber-bars" role="list">
+                {scrubberDays.map((d) => {
+                  const val = Number(d[scrubberMetric] || 0);
+                  const pct = val > 0 ? Math.max(10, Math.round((val / scrubberMax) * 100)) : 6;
+                  const isSel = d.date === activeDate;
+                  return (
+                    <button
+                      key={d.date}
+                      type="button"
+                      className={`scrubber-bar-btn ${isSel ? "active" : ""}`}
+                      onClick={() => setActiveDate(d.date)}
+                      title={`${d.date}: ${val}`}
+                    >
+                      <span className="scrubber-bar" style={{ height: `${pct}%` }} />
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Weekly Overview */}
+            <section className="card">
+              <div className="card-head">
+                <h3>Weekly Overview (7 days ending {activeDate})</h3>
+              </div>
+              <div className="bento-4">
+                <div className="vital-tile vt-green">
+                  <span>Avg Sleep</span>
+                  <strong>{weeklyOverview.avgSleep}m</strong>
+                  <small className="sub">{weeklyOverview.dSleep >= 0 ? "+" : ""}{weeklyOverview.dSleep}m vs prev wk</small>
+                </div>
+                <div className="vital-tile vt-pink">
+                  <span>Work + Outside</span>
+                  <strong>{fmtHours(weeklyOverview.work + weeklyOverview.outside)}</strong>
+                  <small className="sub">{weeklyOverview.dWorkOut >= 0 ? "+" : ""}{fmtHours(weeklyOverview.dWorkOut)} vs prev wk</small>
+                </div>
+                <div className="vital-tile vt-cyan">
+                  <span>Mobile + PC</span>
+                  <strong>{fmtHours(weeklyOverview.mobile + weeklyOverview.pc)}</strong>
+                  <small className="sub">{weeklyOverview.dScreen >= 0 ? "+" : ""}{fmtHours(weeklyOverview.dScreen)} vs prev wk</small>
+                </div>
+                <div className="vital-tile vt-amber">
+                  <span>Net Cashflow</span>
+                  <strong>{fmtPhp(weeklyOverview.inflow - weeklyOverview.outflow)}</strong>
+                  <small className="sub">{weeklyOverview.dNet >= 0 ? "+" : ""}{fmtPhp(weeklyOverview.dNet)} vs prev wk</small>
+                </div>
+              </div>
+            </section>
+
+            {/* Apple Watch Activity Rings + Vital Stats */}
+            <section className="card rings-banner">
+              <div className="rings-wrap">
+                <svg width="136" height="136" viewBox="0 0 140 140">
+                  <circle cx="70" cy="70" r="56" fill="none" stroke="rgba(245, 158, 11, 0.18)" strokeWidth="12" />
+                  <circle cx="70" cy="70" r="56" fill="none" stroke="#f59e0b" strokeWidth="12" strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 56} strokeDashoffset={2 * Math.PI * 56 * (1 - watchStats.activePct / 100)}
+                    transform="rotate(-90 70 70)" />
+                  <circle cx="70" cy="70" r="41" fill="none" stroke="rgba(16, 185, 129, 0.18)" strokeWidth="12" />
+                  <circle cx="70" cy="70" r="41" fill="none" stroke="#00e676" strokeWidth="12" strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 41} strokeDashoffset={2 * Math.PI * 41 * (1 - watchStats.sleepPct / 100)}
+                    transform="rotate(-90 70 70)" />
+                  <circle cx="70" cy="70" r="26" fill="none" stroke="rgba(59, 130, 246, 0.18)" strokeWidth="12" />
+                  <circle cx="70" cy="70" r="26" fill="none" stroke="#00b4ff" strokeWidth="12" strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 26} strokeDashoffset={2 * Math.PI * 26 * (1 - watchStats.screenPct / 100)}
+                    transform="rotate(-90 70 70)" />
+                </svg>
+                <div className="rings-legend">
+                  <div><span className="dot-pink" /> <b>Active (Work+Out)</b> · {watchStats.activePct}%</div>
+                  <div><span className="dot-green" /> <b>Sleep (7h Goal)</b> · {watchStats.sleepPct}%</div>
+                  <div><span className="dot-cyan" /> <b>Screen Load</b> · {watchStats.screenPct}%</div>
+                </div>
+              </div>
+
+              <div className="vital-stats-grid">
+                <div className="vital-tile vt-pink"><span>7-Day Avg Sleep</span><strong>{watchStats.avgSleep7}m</strong></div>
+                <div className="vital-tile vt-cyan"><span>Outside Today</span><strong>{draft.outside || 0}m</strong></div>
+                <div className="vital-tile vt-amber"><span>Gaming Today</span><strong>{draft.gaming || 0}m</strong></div>
+              </div>
+            </section>
+
+            <div className="bento-3">
+              <section className="card hero-mint">
+                <div className="hero-tag">Sleep & Body</div>
+                <div className="hero-num">{draft.sleep ? fmtHours(draft.sleep) : "—"}</div>
+                <div className="grid-2-tight">
+                  {numInput("Sleep (min)", "sleep")}
+                  {numInput("Weight (kg)", "weight", "0.1")}
+                  {numInput("Sleep In (min)", "sleepIn")}
+                  {numInput("Sleep Out (min)", "sleepOut")}
+                </div>
+              </section>
+
+              <section className="card hero-blue">
+                <div className="hero-tag">Time & Screens</div>
+                <div className="hero-num">{fmtHours((draft.mobile || 0) + (draft.pc || 0))}</div>
+                <div className="grid-2-tight">
+                  {numInput("School / Work", "work")}
+                  {numInput("Outside (min)", "outside")}
+                  {numInput("Mobile (min)", "mobile")}
+                  {numInput("PC (min)", "pc")}
+                  {numInput("Gaming (min)", "gaming")}
+                </div>
+              </section>
+
+              <section className="card hero-amber">
+                <div className="hero-tag">Daily Money & Habits</div>
+                <div className="hero-num">{fmtPhp((draft.inflow || 0) - (draft.outflow || 0))}</div>
+                <div className="grid-2-tight">
+                  {numInput("Manual Inflow (₱)", "inflow", "0.01")}
+                  {numInput("Manual Outflow (₱)", "outflow", "0.01")}
+                </div>
+                <div className="counter-grid">
+                  {counterBox("Shower", "shower")}
+                  {counterBox("Defecate", "defecate")}
+                  {counterBox("Cuomo", "cuomo")}
+                  {counterBox("Alcohol", "alcohol")}
+                  {counterBox("Shed", "shed")}
+                </div>
+              </section>
+            </div>
+
+            <div className="grid-2-wide">
+              <section className="card">
+                <h3>Top App & Highlight</h3>
+                <span className="field-label">Top App</span>
+                <div className="chip-group" style={{ marginBottom: 14 }}>
+                  {APP_OPTIONS.map((app) => (
+                    <button key={app} type="button" className={`chip ${draft.topApp === app ? "active" : ""}`} onClick={() => setDraft({ ...draft, topApp: app })}>{app}</button>
+                  ))}
+                </div>
+                <label className="field">
+                  <span>Highlights of the Day (one per line)</span>
+                  <textarea rows={3} value={draft.highlight} onChange={(e) => setDraft({ ...draft, highlight: e.target.value })} placeholder="Add one or more highlights, each on a new line..." />
+                </label>
+              </section>
+
+              <section className="card">
+                <div className="card-head">
+                  <h3>Line Items for {activeDate}</h3>
+                  <button className="btn-outline" onClick={() => { setTxDraft((p) => ({ ...p, date: activeDate })); setQuickModalOpen(true); }}>+ Custom</button>
+                </div>
+                <div className="chip-group" style={{ marginBottom: 12 }}>
+                  {templates.map((tpl) => (
+                    <span key={tpl.id} className="chip" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span onClick={() => applyTemplate(tpl)} style={{ cursor: "pointer" }}>+ {tpl.label}</span>
+                      <span
+                        onClick={() => setTemplates((prev) => prev.filter((x) => x.id !== tpl.id))}
+                        style={{ opacity: 0.55, cursor: "pointer", fontSize: "0.7rem" }}
+                        title="Remove template"
+                      >✕</span>
+                    </span>
+                  ))}
+                  <button type="button" className="chip active" onClick={() => setTplModalOpen(true)}>+ New Template</button>
+                </div>
+                {dayLineItems.length === 0 ? (
+                  <p className="sub">No line items logged for {activeDate}. (Manual daily totals above stay untouched.)</p>
+                ) : (
+                  <div className="line-items-list">
+                    {dayLineItems.map((t) => (
+                      <div key={t.id} className="line-item-row">
+                        <div>
+                          <b>{t.note || t.category}</b>
+                          <div className="sub">{t.category} · {t.source} → {t.destination} · {t.app}</div>
+                        </div>
+                        <span className={t.type === "earning" ? "amt-green" : "amt-red"}>
+                          {t.type === "earning" ? "+" : "−"}{fmtPhp(t.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        )}
+
+        {/* MONEY & BREAKDOWN */}
+        {tab === "money" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>Money, Accounts & Budgets</h1>
+                <p className="sub">Track balances per source, category budgets, recurring templates, and line items.</p>
+              </div>
+              <button className="btn-primary" onClick={() => setQuickModalOpen(true)}>+ New Transaction</button>
+            </div>
+
+            {/* Net Worth & Account Balances (Customizable) */}
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>Net Worth: {fmtPhp(totalNetWorth)}</h3>
+                  <p className="sub">Edit base balances directly or manage accounts.</p>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="btn-outline" onClick={() => setManageMoneyOpen(true)}>Manage Tags & Templates</button>
+                  <button className="btn-primary" onClick={() => { setNewAccName(""); setNewAccBal(""); setAccountModalOpen(true); }}>+ Add Account</button>
+                </div>
+              </div>
+              <div className="bento-4">
+                {accountBalances.map(([acc, bal]) => (
+                  <div key={acc} className="card balance-card">
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span className="field-label">{acc}</span>
+                      {acc in accounts && (
+                        <button className="btn-ghost" style={{ padding: "2px 6px", fontSize: "0.72rem" }} onClick={() => {
+                          const next = { ...accounts }; delete next[acc]; setAccounts(next);
+                        }}>✕</button>
+                      )}
+                    </div>
+                    <div className="balance-num">{fmtPhp(bal)}</div>
+                    {acc in accounts && (
+                      <input
+                        type="number"
+                        className="base-bal-input"
+                        value={accounts[acc]}
+                        onChange={(e) => setAccounts({ ...accounts, [acc]: Number(e.target.value || 0) })}
+                        title="Base balance"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Recurring Templates */}
+            <section className="card">
+              <div className="card-head">
+                <h3>Quick Recurring Templates (1-Click Log for {activeDate})</h3>
+                <button className="btn-outline" onClick={() => setTplModalOpen(true)}>+ New Template</button>
+              </div>
+              <div className="chip-group">
+                {templates.map((tpl) => (
+                  <span key={tpl.id} className="chip" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <span onClick={() => applyTemplate(tpl)} style={{ cursor: "pointer" }}>{tpl.label}</span>
+                    <span
+                      onClick={() => setTemplates((prev) => prev.filter((x) => x.id !== tpl.id))}
+                      style={{ opacity: 0.55, cursor: "pointer", fontSize: "0.7rem" }}
+                      title="Remove template"
+                    >✕</span>
+                  </span>
+                ))}
+              </div>
+            </section>
+
+            {/* Spending & Earning Breakdown Pies */}
+            <div className="grid-2-wide">
+              <section className="card">
+                <h3>Spending by Category</h3>
+                <ResponsiveContainer width="100%" height={220}>
+                  <PieChart>
+                    <Pie data={spendByCatPie} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={42} outerRadius={74} paddingAngle={3}>
+                      {spendByCatPie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                    </Pie>
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+              </section>
+
+              <section className="card">
+                <h3>Earning by Source</h3>
+                <ResponsiveContainer width="100%" height={220}>
+                  <PieChart>
+                    <Pie data={earnBySourcePie} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={42} outerRadius={74} paddingAngle={3}>
+                      {earnBySourcePie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                    </Pie>
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+              </section>
+            </div>
+
+            {/* Customize Category, Source, Destination, Mode of Payment, App */}
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>Customize Tags</h3>
+                  <p className="sub">Add or remove categories, sources, destinations, modes of payment, and apps.</p>
+                </div>
+              </div>
+              <div className="seg-control" style={{ marginBottom: 12 }}>
+                {([
+                  ["categories", "Category"],
+                  ["sources", "Source"],
+                  ["destinations", "Destination"],
+                  ["modes", "Mode of Payment"],
+                  ["apps", "App"],
+                ] as [keyof typeof DEFAULT_TAGS, string][]).map(([k, lbl]) => (
+                  <button key={k} type="button" className={`seg-btn ${newTagGroup === k ? "active" : ""}`} onClick={() => setNewTagGroup(k)}>
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="chip-group" style={{ marginBottom: 12 }}>
+                {(tags[newTagGroup] || []).map((val) => (
+                  <span key={val} className="chip" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <span>{val}</span>
+                    <span
+                      onClick={() => setTags({ ...tags, [newTagGroup]: tags[newTagGroup].filter((x) => x !== val) })}
+                      style={{ opacity: 0.55, cursor: "pointer", fontSize: "0.7rem" }}
+                      title={`Remove ${val}`}
+                    >✕</span>
+                  </span>
+                ))}
+              </div>
+              <div className="date-bar">
+                <input
+                  type="text"
+                  value={newTagText}
+                  onChange={(e) => setNewTagText(e.target.value)}
+                  placeholder="Add new tag..."
+                  style={{ flex: 1, maxWidth: 260 }}
+                  onKeyDown={(e) => { if (e.key === "Enter") addCustomTag(); }}
+                />
+                <button type="button" className="btn-primary" onClick={addCustomTag}>+ Add Tag</button>
+              </div>
+            </section>
+
+            {/* Transaction Log */}
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>All Line Items ({filteredTx.length})</h3>
+                  <p className="sub">
+                    Filtered: <b style={{ color: "var(--accent)" }}>+{fmtPhp(filteredTxTotals.inSum)}</b> · <b style={{ color: "var(--red)" }}>−{fmtPhp(filteredTxTotals.outSum)}</b> · Net <b>{fmtPhp(filteredTxTotals.net)}</b>
+                  </p>
+                </div>
+                <div className="date-bar" style={{ flexWrap: "wrap" }}>
+                  <input type="date" value={txFromDate} onChange={(e) => setTxFromDate(e.target.value)} title="From date" />
+                  <input type="date" value={txToDate} onChange={(e) => setTxToDate(e.target.value)} title="To date" />
+                  <input type="text" value={txSearch} onChange={(e) => setTxSearch(e.target.value)} placeholder="Search note, category, person, app..." style={{ minWidth: 210 }} />
+                  {(txFromDate || txToDate || txSearch) && (
+                    <button className="btn-ghost" onClick={() => { setTxFromDate(""); setTxToDate(""); setTxSearch(""); }}>Clear</button>
+                  )}
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Category</th><th>Account → Dest</th><th>Mode</th><th>From/To</th><th>App</th><th>Note</th><th></th></tr></thead>
+                  <tbody>
+                    {filteredTx.map((t) => (
+                      <tr key={t.id}>
+                        <td>{t.date}</td>
+                        <td><span className={`tag ${t.type === "earning" ? "tag-green" : "tag-red"}`}>{t.type}</span></td>
+                        <td><b>{fmtPhp(t.amount)}</b></td>
+                        <td>{t.category}</td>
+                        <td>{t.source} → {t.destination}</td>
+                        <td>{t.mode || "—"}</td>
+                        <td>{t.person || "—"}</td>
+                        <td>{t.app}</td>
+                        <td>{t.note || "—"}</td>
+                        <td><button className="btn-ghost" onClick={() => setTransactions((p) => p.filter((x) => x.id !== t.id))}>✕</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* GOOGLE SHEETS VIEW */}
+        {tab === "analytics" && subTab === "sheet" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>Spreadsheet View</h1>
+                <p className="sub">Google Sheets-style grid — click any cell to edit directly.</p>
+              </div>
+              <div className="chip-group">
+                <button className={`chip ${sheetMonth === "all" ? "active" : ""}`} onClick={() => setSheetMonth("all")}>All {selectedYear}</button>
+                {MONTHS.map((m, i) => (
+                  <button key={m} className={`chip ${sheetMonth === i ? "active" : ""}`} onClick={() => setSheetMonth(i)}>{m}</button>
+                ))}
+              </div>
+            </div>
+
+            <div className="gsheet-wrap">
+              <table className="gsheet-table">
+                <thead>
+                  <tr>
+                    <th className="gs-row-num">#</th>
+                    <th>A · Date</th><th>B · Sleep</th><th>C · Inflow (₱)</th><th>D · Outflow (₱)</th>
+                    <th>E · Work</th><th>F · Outside</th><th>G · Mobile</th><th>H · PC</th>
+                    <th>I · Gaming</th><th>J · Top App</th><th>K · Highlight</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sheetRows.map((d, idx) => (
+                    <tr key={d.date}>
+                      <td className="gs-row-num">{idx + 1}</td>
+                      <td className="mono">{d.date}</td>
+                      <td><input className="gs-cell" type="number" value={d.sleep ?? ""} onChange={(e) => updateInlineCell(d.date, "sleep", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.inflow ?? ""} onChange={(e) => updateInlineCell(d.date, "inflow", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.outflow ?? ""} onChange={(e) => updateInlineCell(d.date, "outflow", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.work ?? ""} onChange={(e) => updateInlineCell(d.date, "work", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.outside ?? ""} onChange={(e) => updateInlineCell(d.date, "outside", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.mobile ?? ""} onChange={(e) => updateInlineCell(d.date, "mobile", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.pc ?? ""} onChange={(e) => updateInlineCell(d.date, "pc", e.target.value)} /></td>
+                      <td><input className="gs-cell" type="number" value={d.gaming ?? ""} onChange={(e) => updateInlineCell(d.date, "gaming", e.target.value)} /></td>
+                      <td><input className="gs-cell wide" type="text" value={d.topApp} onChange={(e) => updateInlineCell(d.date, "topApp", e.target.value)} /></td>
+                      <td><input className="gs-cell wide" type="text" value={d.highlight} onChange={(e) => updateInlineCell(d.date, "highlight", e.target.value)} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* LISTS TAB (Highlights / Watchlist / Preds) */}
+        {tab === "lists" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>Lists — {selectedYear}</h1>
+                <p className="sub">Your daily highlights, watchlist, and yearly predictions.</p>
+              </div>
+              <div className="seg-control">
+                <button className={`seg-btn ${listsSub === "highlights" ? "active" : ""}`} onClick={() => setListsSub("highlights")}>Highlights</button>
+                <button className={`seg-btn ${listsSub === "watchlist" ? "active" : ""}`} onClick={() => setListsSub("watchlist")}>Watchlist</button>
+                <button className={`seg-btn ${listsSub === "preds" ? "active" : ""}`} onClick={() => setListsSub("preds")}>Preds</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* HIGHLIGHTS TAB */}
+        {tab === "lists" && listsSub === "highlights" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>Daily Highlights — {selectedYear}</h1>
+                <p className="sub">Multiple highlights per day supported (one per line when editing).</p>
+              </div>
+            </div>
+            <div className="page-stack">
+              {yearDays.filter((d) => d.highlight && d.highlight.trim()).length === 0 ? (
+                <section className="card"><p className="sub">No highlights logged for {selectedYear} yet.</p></section>
+              ) : (
+                yearDays
+                  .filter((d) => d.highlight && d.highlight.trim())
+                  .sort((a, b) => b.date.localeCompare(a.date))
+                  .map((d) => {
+                    const items = d.highlight.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+                    return (
+                      <section key={d.date} className="card">
+                        <div className="card-head">
+                          <h3>{formatBigDay(d.date)}</h3>
+                          <button className="btn-outline" onClick={() => { setActiveDate(d.date); setTab("today"); }}>Edit</button>
+                        </div>
+                        <div className="chip-group">
+                          {items.map((hl, i) => (
+                            <span key={i} className="chip active" style={{ cursor: "default" }}>{hl}</span>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* WATCHLIST TAB */}
+        {tab === "lists" && listsSub === "watchlist" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>Stuff I Want to Watch & Read</h1>
+                <p className="sub">Click a status pill to cycle between To Watch, Watching, and Done.</p>
+              </div>
+              <div className="date-bar" style={{ flexWrap: "wrap" }}>
+                <input type="text" value={watchTitle} onChange={(e) => setWatchTitle(e.target.value)} placeholder="Title..." style={{ minWidth: 180 }} />
+                <select value={watchType} onChange={(e) => setWatchType(e.target.value as WatchItem["type"])} style={{ padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
+                  <option value="Series">Series</option>
+                  <option value="Movie">Movie</option>
+                  <option value="Anime">Anime</option>
+                  <option value="Book">Book</option>
+                </select>
+                <button className="btn-primary" onClick={() => {
+                  if (!watchTitle.trim()) return;
+                  setWatchList((p) => [{ id: "w" + Date.now(), title: watchTitle.trim(), type: watchType, status: "To Watch" }, ...p]);
+                  setWatchTitle("");
+                }}>+ Add</button>
+              </div>
+            </div>
+            <section className="card">
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Title</th><th>Type</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    {watchList.map((w) => (
+                      <tr key={w.id}>
+                        <td><b>{w.title}</b></td>
+                        <td>{w.type}</td>
+                        <td>
+                          <button
+                            className={`tag ${w.status === "Done" ? "tag-green" : "tag-red"}`}
+                            style={{ border: "none", cursor: "pointer" }}
+                            onClick={() => {
+                              const order: WatchItem["status"][] = ["To Watch", "Watching", "Done"];
+                              const next = order[(order.indexOf(w.status) + 1) % order.length];
+                              setWatchList((p) => p.map((x) => x.id === w.id ? { ...x, status: next } : x));
+                            }}
+                          >{w.status}</button>
+                        </td>
+                        <td><button className="btn-ghost" onClick={() => setWatchList((p) => p.filter((x) => x.id !== w.id))}>✕</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* PREDS TAB */}
+        {tab === "lists" && listsSub === "preds" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>{selectedYear} Predictions</h1>
+                <p className="sub">Click a status pill to cycle between ..., YES, NO, and LMAO.</p>
+              </div>
+              <div className="date-bar" style={{ flexWrap: "wrap" }}>
+                <input type="text" value={predText} onChange={(e) => setPredText(e.target.value)} placeholder="New prediction..." style={{ minWidth: 220 }} />
+                <button className="btn-primary" onClick={() => {
+                  if (!predText.trim()) return;
+                  setPreds((p) => [...p, { id: "p" + Date.now(), text: predText.trim(), status: "..." }]);
+                  setPredText("");
+                }}>+ Add</button>
+              </div>
+            </div>
+            <section className="card">
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>#</th><th>Prediction</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    {preds.map((pr, idx) => (
+                      <tr key={pr.id}>
+                        <td>{idx + 1}</td>
+                        <td><b>{pr.text}</b></td>
+                        <td>
+                          <button
+                            className={`tag ${pr.status === "YES" ? "tag-green" : "tag-red"}`}
+                            style={{ border: "none", cursor: "pointer" }}
+                            onClick={() => {
+                              const order: PredItem["status"][] = ["...", "YES", "NO", "LMAO"];
+                              const next = order[(order.indexOf(pr.status) + 1) % order.length];
+                              setPreds((p) => p.map((x) => x.id === pr.id ? { ...x, status: next } : x));
+                            }}
+                          >{pr.status}</button>
+                        </td>
+                        <td><button className="btn-ghost" onClick={() => setPreds((p) => p.filter((x) => x.id !== pr.id))}>✕</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* ANALYTICS */}
+        {tab === "analytics" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div className="kpi-inline">
+                <div><span>Avg Sleep</span><strong>{kpis.avgSleep}m</strong></div>
+                <div><span>Inflow</span><strong>{fmtPhp(kpis.totalIn)}</strong></div>
+                <div><span>Outflow</span><strong>{fmtPhp(kpis.totalOut)}</strong></div>
+                <div><span>Net</span><strong>{fmtPhp(kpis.net)}</strong></div>
+                <div><span>Gaming</span><strong>{fmtHours(kpis.totalGaming)}</strong></div>
+              </div>
+              <div className="seg-control">
+                <button className={`seg-btn ${subTab === "overview" ? "active" : ""}`} onClick={() => setSubTab("overview")}>Overview</button>
+                <button className={`seg-btn ${subTab === "weekly" ? "active" : ""}`} onClick={() => setSubTab("weekly")}>Weekly</button>
+                <button className={`seg-btn ${subTab === "monthly" ? "active" : ""}`} onClick={() => setSubTab("monthly")}>Monthly</button>
+                <button className={`seg-btn ${subTab === "daily" ? "active" : ""}`} onClick={() => setSubTab("daily")}>Daily</button>
+                <button className={`seg-btn ${subTab === "sheet" ? "active" : ""}`} onClick={() => setSubTab("sheet")}>Sheet</button>
+                <button className={`seg-btn ${subTab === "rectify" ? "active" : ""}`} onClick={() => setSubTab("rectify")}>Rectify {issues.length > 0 ? `(${issues.length})` : ""}</button>
+              </div>
+            </div>
+
+            {subTab === "overview" && (
+              <>
+                <div className="bento-4">
+                  <div className="vital-tile vt-green">
+                    <span>Savings Rate</span>
+                    <strong>{derivedStats.savingsRate}%</strong>
+                    <small className="sub">(In − Out) / In</small>
+                  </div>
+                  <div className="vital-tile vt-amber">
+                    <span>Burn Rate / Day</span>
+                    <strong>{fmtPhp(derivedStats.burnRate)}</strong>
+                    <small className="sub">Avg spend per logged day</small>
+                  </div>
+                  <div className="vital-tile vt-pink">
+                    <span>Social Jetlag</span>
+                    <strong>{derivedStats.socialJetlag}m</strong>
+                    <small className="sub">Wknd vs wkdy Sleep In</small>
+                  </div>
+                  <div className="vital-tile vt-cyan">
+                    <span>Productive : Leisure</span>
+                    <strong>{derivedStats.prodRatio}x</strong>
+                    <small className="sub">(Work+Out) / Screens</small>
+                  </div>
+                </div>
+                <div className="grid-2-wide">
+                  <section className="card">
+                    <h3>Where Your Hours Went</h3>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <PieChart>
+                        <Pie data={timePie} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={52} outerRadius={88} paddingAngle={3} label>
+                          {timePie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </section>
+                  <section className="card">
+                    <h3>Top Apps Breakdown</h3>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <PieChart>
+                        <Pie data={appsPie} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={88} label>
+                          {appsPie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </section>
+                </div>
+
+                {/* Correlation Scatter Plots */}
+                <div className="grid-2-wide">
+                  <section className="card">
+                    <h3>Outside Time vs Screen Time (min)</h3>
+                    <ResponsiveContainer width="100%" height={240}>
+                      <ScatterChart>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis type="number" dataKey="outside" name="Outside" stroke={axisStroke} unit="m" />
+                        <YAxis type="number" dataKey="screen" name="Screen" stroke={axisStroke} unit="m" />
+                        <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: "3 3" }} />
+                        <Scatter
+                          name="Days"
+                          data={yearDays.map((d) => ({
+                            outside: d.outside || 0,
+                            screen: (d.mobile || 0) + (d.pc || 0),
+                          }))}
+                          fill="#3b82f6"
+                        />
+                      </ScatterChart>
+                    </ResponsiveContainer>
+                  </section>
+                  <section className="card">
+                    <h3>Sleep vs Gaming (min)</h3>
+                    <ResponsiveContainer width="100%" height={240}>
+                      <ScatterChart>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis type="number" dataKey="gaming" name="Gaming" stroke={axisStroke} unit="m" />
+                        <YAxis type="number" dataKey="sleep" name="Sleep" stroke={axisStroke} unit="m" />
+                        <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: "3 3" }} />
+                        <Scatter
+                          name="Days"
+                          data={yearDays.filter((d) => d.sleep && d.sleep > 0).map((d) => ({
+                            gaming: d.gaming || 0,
+                            sleep: d.sleep || 0,
+                          }))}
+                          fill="#10b981"
+                        />
+                      </ScatterChart>
+                    </ResponsiveContainer>
+                  </section>
+                </div>
+
+                <section className="card">
+                  <div className="card-head">
+                    <h3>365-Day Heatmap</h3>
+                    <div className="seg-control">
+                      {(["sleep", "gaming", "outflow", "alcohol"] as HeatMetric[]).map((hm) => (
+                        <button key={hm} className={`seg-btn ${heatMetric === hm ? "active" : ""}`} onClick={() => setHeatMetric(hm)}>
+                          {hm === "outflow" ? "Spend" : hm[0].toUpperCase() + hm.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="heatmap-scroll">
+                    <div className="heatmap-grid">
+                      {yearDays.map((d) => (
+                        <div key={d.date} className={`heat-cell ${selectedDay?.date === d.date ? "selected" : ""}`} style={{ backgroundColor: getHeatColor(d) }} title={`${d.date}: ${d[heatMetric] ?? 0}`} onClick={() => setSelectedDay(d)} />
+                      ))}
+                    </div>
+                  </div>
+                  {selectedDay && (
+                    <div className="inspector-box">
+                      <div className="inspector-head">
+                        <strong>{selectedDay.date}</strong>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button className="btn-outline" onClick={() => { setActiveDate(selectedDay.date); setTab("today"); }}>Edit Day</button>
+                          <button className="btn-ghost" onClick={() => setSelectedDay(null)}>✕</button>
+                        </div>
+                      </div>
+                      <div className="inspector-stats">
+                        <span>Sleep: <b>{selectedDay.sleep ?? "—"}m</b></span>
+                        <span>In: <b>{fmtPhp(selectedDay.inflow || 0)}</b></span>
+                        <span>Out: <b>{fmtPhp(selectedDay.outflow || 0)}</b></span>
+                        <span>Mobile: <b>{selectedDay.mobile ?? "—"}m</b></span>
+                        <span>PC: <b>{selectedDay.pc ?? "—"}m</b></span>
+                        <span>Gaming: <b>{selectedDay.gaming ?? 0}m</b></span>
+                        <span>App: <b>{selectedDay.topApp || "—"}</b></span>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+
+            {subTab === "monthly" && (
+              <>
+                <section className="card">
+                  <div className="card-head">
+                    <h3>Month by Month — {activeBarMeta.label}</h3>
+                    <div className="chip-group">
+                      {METRICS.map((m) => <button key={m.key} className={`chip ${barMetric === m.key ? "active" : ""}`} onClick={() => setBarMetric(m.key)}>{m.short}</button>)}
+                    </div>
+                  </div>
+                  <ResponsiveContainer width="100%" height={280}>
+                    <BarChart data={monthly}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                      <XAxis dataKey="month" stroke={axisStroke} />
+                      <YAxis stroke={axisStroke} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Bar dataKey={barMetric} name={activeBarMeta.label} fill={activeBarMeta.color} radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </section>
+
+                <div className="grid-2-wide">
+                  <section className="card">
+                    <h3>Sleep In vs. Sleep Out</h3>
+                    <ResponsiveContainer width="100%" height={240}>
+                      <LineChart data={monthly}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis dataKey="month" stroke={axisStroke} />
+                        <YAxis stroke={axisStroke} />
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend />
+                        <Line type="monotone" dataKey="sleepIn" name="Sleep In" stroke="#3b82f6" strokeWidth={2.5} />
+                        <Line type="monotone" dataKey="sleepOut" name="Sleep Out" stroke="#10b981" strokeWidth={2.5} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </section>
+                  <section className="card">
+                    <h3>Money In vs. Out + Net (₱)</h3>
+                    <ResponsiveContainer width="100%" height={240}>
+                      <ComposedChart data={monthly}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis dataKey="month" stroke={axisStroke} />
+                        <YAxis stroke={axisStroke} />
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend />
+                        <Bar dataKey="inflow" name="Inflow" fill="#10b981" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="outflow" name="Outflow" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                        <Line type="monotone" dataKey="runningNet" name="Net" stroke="#f59e0b" strokeWidth={2.5} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </section>
+                </div>
+              </>
+            )}
+
+            {subTab === "weekly" && (
+              <section className="card">
+                <div className="card-head">
+                  <div>
+                    <h3>7-Day Interval ending {activeDate}</h3>
+                    <p className="sub">Switch the metric pills or change the active day on Today.</p>
+                  </div>
+                  <div className="chip-group">
+                    {METRICS.map((m) => (
+                      <button key={m.key} className={`chip ${dailyMetric === m.key ? "active" : ""}`} onClick={() => setDailyMetric(m.key)}>{m.short}</button>
+                    ))}
+                  </div>
+                </div>
+                <ResponsiveContainer width="100%" height={280}>
+                  <BarChart data={Array.from({ length: 7 }, (_, i) => {
+                    const dt = shiftDate(activeDate, i - 6);
+                    const found = daysData.find((d) => d.date === dt) || emptyDay(dt);
+                    return { ...found, dayLabel: dt.slice(5) };
+                  })}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                    <XAxis dataKey="dayLabel" stroke={axisStroke} />
+                    <YAxis stroke={axisStroke} />
+                    <Tooltip contentStyle={tooltipStyle} />
+                    <Bar dataKey={dailyMetric} name={activeDailyMeta.label} fill={activeDailyMeta.color} radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </section>
+            )}
+
+            {subTab === "daily" && (
+              <>
+                <section className="card">
+                  <div className="card-head"><h3>Day by Day — {MONTHS[selectedMonthIdx]} {selectedYear} ({activeDailyMeta.label})</h3></div>
+                  <div className="pill-stack">
+                    <div className="chip-group">{MONTHS.map((m, i) => <button key={m} className={`chip ${selectedMonthIdx === i ? "active" : ""}`} onClick={() => setSelectedMonthIdx(i)}>{m}</button>)}</div>
+                    <div className="chip-group">{METRICS.map((m) => <button key={m.key} className={`chip ${dailyMetric === m.key ? "active" : ""}`} onClick={() => setDailyMetric(m.key)}>{m.short}</button>)}</div>
+                  </div>
+                  <ResponsiveContainer width="100%" height={260}>
+                    <BarChart data={monthDays}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                      <XAxis dataKey="dayNum" stroke={axisStroke} />
+                      <YAxis stroke={axisStroke} />
+                      <Tooltip contentStyle={tooltipStyle} />
+                      <Bar dataKey={dailyMetric} name={activeDailyMeta.label} fill={activeDailyMeta.color} radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </section>
+
+                {/* Spreadsheet-Hybrid Inline Editable Table */}
+                <section className="card">
+                  <div className="card-head">
+                    <h3>{MONTHS[selectedMonthIdx]} Spreadsheet-Hybrid Table (Edit any cell directly)</h3>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="data-table sheet-table">
+                      <thead><tr><th>Date</th><th>Sleep</th><th>In (₱)</th><th>Out (₱)</th><th>Work</th><th>Mobile</th><th>PC</th><th>Gaming</th><th>Top App</th><th>Highlight</th></tr></thead>
+                      <tbody>
+                        {monthDays.map((d) => (
+                          <tr key={d.date}>
+                            <td className="mono">{d.date}</td>
+                            <td><input className="cell-input" type="number" value={d.sleep ?? ""} onChange={(e) => updateInlineCell(d.date, "sleep", e.target.value)} /></td>
+                            <td><input className="cell-input" type="number" value={d.inflow ?? ""} onChange={(e) => updateInlineCell(d.date, "inflow", e.target.value)} /></td>
+                            <td><input className="cell-input" type="number" value={d.outflow ?? ""} onChange={(e) => updateInlineCell(d.date, "outflow", e.target.value)} /></td>
+                            <td><input className="cell-input" type="number" value={d.work ?? ""} onChange={(e) => updateInlineCell(d.date, "work", e.target.value)} /></td>
+                            <td><input className="cell-input" type="number" value={d.mobile ?? ""} onChange={(e) => updateInlineCell(d.date, "mobile", e.target.value)} /></td>
+                            <td><input className="cell-input" type="number" value={d.pc ?? ""} onChange={(e) => updateInlineCell(d.date, "pc", e.target.value)} /></td>
+                            <td><input className="cell-input" type="number" value={d.gaming ?? ""} onChange={(e) => updateInlineCell(d.date, "gaming", e.target.value)} /></td>
+                            <td><input className="cell-input wide" type="text" value={d.topApp} onChange={(e) => updateInlineCell(d.date, "topApp", e.target.value)} /></td>
+                            <td><input className="cell-input wide" type="text" value={d.highlight} onChange={(e) => updateInlineCell(d.date, "highlight", e.target.value)} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* RECTIFY */}
+        {tab === "analytics" && subTab === "rectify" && (
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h3>Rectify Missing or Unusual Data ({issues.length} days)</h3>
+                <p className="sub">Click any row to jump to that day and fix it.</p>
+              </div>
+            </div>
+            {issues.length === 0 ? (
+              <p className="sub">All {daysData.length} days look clean!</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Date</th><th>Flagged Issues</th><th></th></tr></thead>
+                  <tbody>
+                    {issues.map((it) => (
+                      <tr key={it.date}>
+                        <td><b>{it.date}</b></td>
+                        <td>{it.reasons.join(" · ")}</td>
+                        <td><button className="btn-outline" onClick={() => { setActiveDate(it.date); setTab("today"); }}>Fix Day →</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <button className={`mnav-item ${tab === "today" ? "active" : ""}`} onClick={() => setTab("today")}>{Icon.cal}<span>Today</span></button>
+        <button className={`mnav-item ${tab === "money" ? "active" : ""}`} onClick={() => setTab("money")}>{Icon.wallet}<span>Money</span></button>
+        <button className={`mnav-item ${tab === "analytics" ? "active" : ""}`} onClick={() => setTab("analytics")}>{Icon.chart}<span>Analytics</span></button>
+        <button className={`mnav-item ${tab === "lists" ? "active" : ""}`} onClick={() => setTab("lists")}>{Icon.check}<span>Lists</span></button>
+      </nav>
+
+      {/* Floating Quick-Add Button */}
+      <button className="fab" onClick={() => setQuickModalOpen(true)} title="Quick Add Transaction">{Icon.plus}</button>
+
+      {/* Manage Money Tags & Templates Modal */}
+      {manageMoneyOpen && (
+        <div className="modal-backdrop" onClick={() => setManageMoneyOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3>Manage Tags & Templates</h3>
+              <button className="btn-ghost" onClick={() => setManageMoneyOpen(false)}>✕</button>
+            </div>
+            <p className="sub" style={{ marginBottom: 12 }}>
+              Add/remove custom tags or create new 1-click spending & earning templates.
+            </p>
+            <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+              <button className="btn-primary" onClick={() => { setManageMoneyOpen(false); setTplModalOpen(true); }}>+ New Template</button>
+              <button className="btn-outline" onClick={() => setManageMoneyOpen(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Account Modal */}
+      {accountModalOpen && (
+        <div className="modal-backdrop" onClick={() => setAccountModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3>Add Net Worth Account</h3>
+              <button className="btn-ghost" onClick={() => setAccountModalOpen(false)}>✕</button>
+            </div>
+            <div className="grid-2-tight" style={{ marginBottom: 14 }}>
+              <label className="field">
+                <span>Account Name</span>
+                <input type="text" value={newAccName} onChange={(e) => setNewAccName(e.target.value)} placeholder="e.g. Maya, Seabank" autoFocus />
+              </label>
+              <label className="field">
+                <span>Base Balance (₱)</span>
+                <input type="number" value={newAccBal} onChange={(e) => setNewAccBal(e.target.value)} placeholder="0" />
+              </label>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setAccountModalOpen(false)}>Cancel</button>
+              <button className="btn-primary" onClick={() => {
+                const name = newAccName.trim();
+                if (!name) return;
+                setAccounts({ ...accounts, [name]: Number(newAccBal || 0) });
+                setAccountModalOpen(false);
+              }}>Add Account</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Template Modal */}
+      {tplModalOpen && (
+        <div className="modal-backdrop" onClick={() => setTplModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3>Create Spending / Earning Template</h3>
+              <button className="btn-ghost" onClick={() => setTplModalOpen(false)}>✕</button>
+            </div>
+            <div className="seg-control" style={{ marginBottom: 12 }}>
+              <button className={`seg-btn ${tplDraft.type === "spending" ? "active" : ""}`} onClick={() => setTplDraft({ ...tplDraft, type: "spending" })}>Spending</button>
+              <button className={`seg-btn ${tplDraft.type === "earning" ? "active" : ""}`} onClick={() => setTplDraft({ ...tplDraft, type: "earning" })}>Earning</button>
+            </div>
+            <div className="grid-2-tight" style={{ marginBottom: 12 }}>
+              <label className="field"><span>Label</span><input type="text" value={tplDraft.label} onChange={(e) => setTplDraft({ ...tplDraft, label: e.target.value })} placeholder="e.g. Coffee (-₱50)" /></label>
+              <label className="field"><span>Amount (₱)</span><input type="number" value={tplDraft.amount || ""} onChange={(e) => setTplDraft({ ...tplDraft, amount: Number(e.target.value) })} placeholder="50" /></label>
+              <label className="field"><span>Category</span><input type="text" value={tplDraft.category} onChange={(e) => setTplDraft({ ...tplDraft, category: e.target.value })} /></label>
+              <label className="field"><span>Source</span><input type="text" value={tplDraft.source} onChange={(e) => setTplDraft({ ...tplDraft, source: e.target.value })} /></label>
+              <label className="field"><span>Destination</span><input type="text" value={tplDraft.destination} onChange={(e) => setTplDraft({ ...tplDraft, destination: e.target.value })} /></label>
+              <label className="field"><span>App Used</span><input type="text" value={tplDraft.app} onChange={(e) => setTplDraft({ ...tplDraft, app: e.target.value })} /></label>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setTplModalOpen(false)}>Cancel</button>
+              <button className="btn-primary" onClick={() => {
+                if (!tplDraft.label.trim() || tplDraft.amount <= 0) return;
+                setTemplates((prev) => [...prev, { id: "tpl" + Date.now(), ...tplDraft }]);
+                setTplDraft({ label: "", type: "spending", amount: 0, category: "Food", source: "Cash", destination: "Merchant / Store", person: "", app: "Cash (None)" });
+                setTplModalOpen(false);
+              }}>Save Template</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset Confirmation Modal */}
+      {resetModalOpen && (
+        <div className="modal-backdrop" onClick={() => setResetModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3 style={{ color: "var(--red)" }}>Reset All Data to Zero</h3>
+              <button className="btn-ghost" onClick={() => setResetModalOpen(false)}>✕</button>
+            </div>
+            <p className="sub" style={{ marginBottom: 12 }}>
+              This will wipe all daily logs, transactions, and account balances to zero. To confirm, type <strong>Delete Daily Life Tracker</strong> below:
+            </p>
+            <input
+              type="text"
+              value={resetConfirmText}
+              onChange={(e) => setResetConfirmText(e.target.value)}
+              placeholder="Delete Daily Life Tracker"
+              style={{ width: "100%", marginBottom: 14 }}
+              autoFocus
+            />
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setResetModalOpen(false)}>Cancel</button>
+              <button
+                className="btn-primary"
+                style={{
+                  background: "var(--red)",
+                  opacity: resetConfirmText === "Delete Daily Life Tracker" ? 1 : 0.45,
+                  cursor: resetConfirmText === "Delete Daily Life Tracker" ? "pointer" : "not-allowed",
+                }}
+                disabled={resetConfirmText !== "Delete Daily Life Tracker"}
+                onClick={resetToZero}
+              >
+                Delete Everything
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick-Add Transaction Modal */}
+      {quickModalOpen && (
+        <div className="modal-backdrop" onClick={() => setQuickModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3>Quick Add Transaction</h3>
+              <button className="btn-ghost" onClick={() => setQuickModalOpen(false)}>✕</button>
+            </div>
+
+            <div className="seg-control" style={{ marginBottom: 14 }}>
+              <button className={`seg-btn ${txDraft.type === "spending" ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, type: "spending" })}>Spending</button>
+              <button className={`seg-btn ${txDraft.type === "earning" ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, type: "earning" })}>Earning</button>
+            </div>
+
+            <div className="grid-2-tight" style={{ marginBottom: 12 }}>
+              <label className="field"><span>Date</span><input type="date" value={txDraft.date} onChange={(e) => setTxDraft({ ...txDraft, date: e.target.value })} /></label>
+              <label className="field"><span>Amount (₱)</span><input type="number" step="0.01" value={txDraft.amount || ""} onChange={(e) => setTxDraft({ ...txDraft, amount: Number(e.target.value) })} placeholder="0.00" /></label>
+              <label className="field"><span>From / To Whom</span><input type="text" value={txDraft.person} onChange={(e) => setTxDraft({ ...txDraft, person: e.target.value })} placeholder="Nanay, DOST, Self..." /></label>
+              <label className="field"><span>Note</span><input type="text" value={txDraft.note} onChange={(e) => setTxDraft({ ...txDraft, note: e.target.value })} placeholder="Coffee, Tricycle..." /></label>
+            </div>
+
+            <div className="tag-section">
+              <span className="field-label">Category</span>
+              <div className="chip-group">{tags.categories.map((c) => <button key={c} className={`chip ${txDraft.category === c ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, category: c })}>{c}</button>)}</div>
+            </div>
+            <div className="tag-section">
+              <span className="field-label">{txDraft.type === "spending" ? "Deduct From Account" : "Add To Account"}</span>
+              <div className="chip-group">
+                {Array.from(new Set([...Object.keys(accounts), ...tags.sources])).map((s) => (
+                  <button key={s} className={`chip ${txDraft.source === s ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, source: s })}>{s}</button>
+                ))}
+              </div>
+            </div>
+            <div className="tag-section">
+              <span className="field-label">Mode of Payment</span>
+              <div className="chip-group">{(tags.modes || []).map((m) => <button key={m} className={`chip ${txDraft.mode === m ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, mode: m })}>{m}</button>)}</div>
+            </div>
+            <div className="tag-section">
+              <span className="field-label">Destination</span>
+              <div className="chip-group">{tags.destinations.map((d) => <button key={d} className={`chip ${txDraft.destination === d ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, destination: d })}>{d}</button>)}</div>
+            </div>
+            <div className="tag-section">
+              <span className="field-label">Application Used</span>
+              <div className="chip-group">{tags.apps.map((a) => <button key={a} className={`chip ${txDraft.app === a ? "active" : ""}`} onClick={() => setTxDraft({ ...txDraft, app: a })}>{a}</button>)}</div>
+            </div>
+
+            <div className="add-tag-row">
+              <div className="seg-control">
+                {(["categories", "sources", "destinations", "modes", "apps"] as (keyof typeof DEFAULT_TAGS)[]).map((g) => (
+                  <button key={g} className={`seg-btn ${newTagGroup === g ? "active" : ""}`} onClick={() => setNewTagGroup(g)}>
+                    {g === "modes" ? "mode of payment" : g}
+                  </button>
+                ))}
+              </div>
+              <input type="text" value={newTagText} onChange={(e) => setNewTagText(e.target.value)} placeholder="New tag..." />
+              <button className="btn-outline" onClick={addCustomTag}>+ Add</button>
+            </div>
+
+            <button className="btn-primary full" style={{ marginTop: 14 }} onClick={() => addTransaction(true)}>
+              Save Transaction
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
