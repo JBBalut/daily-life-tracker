@@ -6,8 +6,6 @@ import {
   LineChart,
   Line,
   ComposedChart,
-  ScatterChart,
-  Scatter,
   PieChart,
   Pie,
   Cell,
@@ -74,19 +72,9 @@ interface RecurringTemplate {
   app: string;
 }
 
-const STORAGE_DAYS = "daily_life_tracker_app_v1";
-const STORAGE_TX = "daily_life_tracker_tx_v1";
-const STORAGE_TAGS = "daily_life_tracker_tags_v1";
-const STORAGE_ACCOUNTS = "daily_life_tracker_accounts_v1";
-const STORAGE_TEMPLATES = "daily_life_tracker_templates_v1";
-const STORAGE_WATCH = "daily_life_tracker_watch_v1";
-const STORAGE_PREDS = "daily_life_tracker_preds_v1";
-const STORAGE_LOANS = "daily_life_tracker_loans_v1";
-const STORAGE_PROPS = "daily_life_tracker_props_v1";
-
 interface PropertyItem { id: string; name: string; acquiredDate: string; acquiredValue: number; worth: number; }
 
-interface WatchItem { id: string; title: string; type: "Series" | "Movie" | "Anime" | "Book"; status: "To Watch" | "Watching" | "Done"; }
+interface WatchItem { id: string; title: string; type: "Series" | "Movie" | "Anime" | "Book"; status: "To Watch" | "Watching" | "Done"; pages?: number; minutes?: number; episodes?: number; }
 interface PredItem { id: string; text: string; status: "..." | "YES" | "NO" | "LMAO"; }
 interface LoanItem { id: string; person: string; direction: "lent" | "borrowed"; amount: number; date: string; note: string; settled: boolean; }
 
@@ -99,7 +87,7 @@ const DEFAULT_ACCOUNTS: Record<string, number> = {};
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const PIE_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6", "#f97316"];
 
-type MainTab = "today" | "money" | "analytics" | "lists";
+type MainTab = "today" | "money" | "analytics" | "lists" | "settings";
 type ListsSub = "highlights" | "watchlist" | "preds";
 type AnalyticsSub = "overview" | "monthly" | "weekly" | "daily" | "sheet" | "rectify";
 type MetricKey = "sleep" | "inflow" | "outflow" | "work" | "outside" | "mobile" | "pc" | "gaming";
@@ -119,11 +107,11 @@ const METRICS: { key: MetricKey; label: string; short: string; color: string }[]
 const APP_OPTIONS = ["YouTube", "Facebook", "TikTok", "DaVinci Resolve", "Coding", "Stardew Valley", "Valorant", "Messenger", "X", "Other"];
 
 const DEFAULT_TAGS = {
-  categories: ["Food", "Transportation", "Tech", "Bills", "Personal Needs", "Apparel", "Gift", "Salary", "Allowance", "Side Gig"],
-  sources: ["GCash", "BPI", "Landbank", "Cash", "Card", "DOST", "Employer"],
-  destinations: ["Merchant / Store", "Commute", "Savings", "Family", "Online", "Bills"],
-  modes: ["Cash", "GCash", "Maya", "Card", "Bank Transfer"],
-  apps: ["GCash", "Maya", "BPI App", "Shopee", "Grab", "Cash (None)"],
+  categories: [] as string[],
+  sources: [] as string[],
+  destinations: [] as string[],
+  modes: [] as string[],
+  apps: [] as string[],
 };
 
 
@@ -177,29 +165,14 @@ function emptyDay(date: string): DayLog {
 }
 
 export default function ChartsDashboard() {
-  const [daysData, setDaysData] = useState<DayLog[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_DAYS); if (s) return JSON.parse(s); } catch {}
-    return supabase ? [] : (rawData as DayLog[]);
-  });
-  const [transactions, setTransactions] = useState<Transaction[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_TX); if (s) return JSON.parse(s); } catch {}
-    return DEFAULT_TX;
-  });
-  const [tags, setTags] = useState<typeof DEFAULT_TAGS>(() => {
-    try { const s = localStorage.getItem(STORAGE_TAGS); if (s) return JSON.parse(s); } catch {}
-    return DEFAULT_TAGS;
-  });
-  const [accounts, setAccounts] = useState<Record<string, number>>(() => {
-    try { const s = localStorage.getItem(STORAGE_ACCOUNTS); if (s) return JSON.parse(s); } catch {}
-    return DEFAULT_ACCOUNTS;
-  });
+  const [daysData, setDaysData] = useState<DayLog[]>(() => (supabase ? [] : (rawData as DayLog[])));
+  const [transactions, setTransactions] = useState<Transaction[]>(() => DEFAULT_TX);
+  const [tags, setTags] = useState<typeof DEFAULT_TAGS>(() => DEFAULT_TAGS);
+  const [accounts, setAccounts] = useState<Record<string, number>>(() => DEFAULT_ACCOUNTS);
   const [newAccName, setNewAccName] = useState("");
   const [newAccBal, setNewAccBal] = useState("");
   const [accountModalOpen, setAccountModalOpen] = useState(false);
-  const [templates, setTemplates] = useState<RecurringTemplate[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_TEMPLATES); if (s) return JSON.parse(s); } catch {}
-    return RECURRING_TEMPLATES;
-  });
+  const [templates, setTemplates] = useState<RecurringTemplate[]>(() => RECURRING_TEMPLATES);
   const [tplModalOpen, setTplModalOpen] = useState(false);
   const [tplDraft, setTplDraft] = useState<Omit<RecurringTemplate, "id">>({
     label: "", type: "spending", amount: 0,
@@ -228,29 +201,22 @@ export default function ChartsDashboard() {
   const [txSearch, setTxSearch] = useState("");
   const [txFromDate, setTxFromDate] = useState("");
   const [txToDate, setTxToDate] = useState("");
-  const [watchList, setWatchList] = useState<WatchItem[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_WATCH); if (s) return JSON.parse(s); } catch {}
-    return DEFAULT_WATCH;
-  });
+  const [watchList, setWatchList] = useState<WatchItem[]>(() => DEFAULT_WATCH);
   const [watchTitle, setWatchTitle] = useState("");
   const [watchType, setWatchType] = useState<WatchItem["type"]>("Movie");
-  const [preds, setPreds] = useState<PredItem[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_PREDS); if (s) return JSON.parse(s); } catch {}
-    return DEFAULT_PREDS;
-  });
+  const [watchPages, setWatchPages] = useState("");
+  const [watchMinutes, setWatchMinutes] = useState("");
+  const [watchEpisodes, setWatchEpisodes] = useState("");
+  const [cardChartModal, setCardChartModal] = useState<null | "sleep" | "time" | "money" | "habits">(null);
+  const [modalRange, setModalRange] = useState<14 | 30 | 90>(14);
+  const [preds, setPreds] = useState<PredItem[]>(() => DEFAULT_PREDS);
   const [predText, setPredText] = useState("");
-  const [loans, setLoans] = useState<LoanItem[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_LOANS); if (s) return JSON.parse(s); } catch {}
-    return [];
-  });
+  const [loans, setLoans] = useState<LoanItem[]>(() => []);
   const [loanPerson, setLoanPerson] = useState("");
   const [loanAmount, setLoanAmount] = useState("");
   const [loanDir, setLoanDir] = useState<"lent" | "borrowed">("lent");
   const [loanNote, setLoanNote] = useState("");
-  const [properties, setProperties] = useState<PropertyItem[]>(() => {
-    try { const s = localStorage.getItem(STORAGE_PROPS); if (s) return JSON.parse(s); } catch {}
-    return [];
-  });
+  const [properties, setProperties] = useState<PropertyItem[]>(() => []);
   const [propName, setPropName] = useState("");
   const [propAcqDate, setPropAcqDate] = useState("");
   const [propAcqVal, setPropAcqVal] = useState("");
@@ -340,7 +306,7 @@ export default function ChartsDashboard() {
       }
       if (us.data) {
         for (const row of us.data as { state_key: string; state_value: any }[]) {
-          if (row.state_key === "tags" && row.state_value && typeof row.state_value === "object") setTags(row.state_value);
+          if (row.state_key === "tags" && row.state_value && typeof row.state_value === "object") setTags({ ...DEFAULT_TAGS, ...row.state_value });
           else if (row.state_key === "accounts" && row.state_value && typeof row.state_value === "object") setAccounts(row.state_value);
           else if (row.state_key === "templates" && Array.isArray(row.state_value)) setTemplates(row.state_value);
           else if (row.state_key === "loans" && Array.isArray(row.state_value)) setLoans(row.state_value);
@@ -1158,6 +1124,10 @@ export default function ChartsDashboard() {
             <button className={`top-tab ${tab === "money" ? "active" : ""}`} onClick={() => setTab("money")}>{Icon.wallet} Money</button>
             <button className={`top-tab ${tab === "analytics" ? "active" : ""}`} onClick={() => setTab("analytics")}>{Icon.chart} Analytics</button>
             <button className={`top-tab ${tab === "lists" ? "active" : ""}`} onClick={() => setTab("lists")}>{Icon.check} Lists</button>
+            <button className={`top-tab ${tab === "settings" ? "active" : ""}`} onClick={() => setTab("settings")}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              Settings
+            </button>
           </nav>
 
           <div className="top-actions">
@@ -1312,16 +1282,21 @@ export default function ChartsDashboard() {
                 </div>
               </div>
 
-              <div className="vital-stats-grid">
+              <div className="vital-stats-grid" style={{ width: "100%" }}>
                 <div className="vital-tile vt-pink"><span>7-Day Avg Sleep</span><strong>{watchStats.avgSleep7}m</strong></div>
                 <div className="vital-tile vt-cyan"><span>Outside Today</span><strong>{draft.outside || 0}m</strong></div>
                 <div className="vital-tile vt-amber"><span>Gaming Today</span><strong>{draft.gaming || 0}m</strong></div>
               </div>
             </section>
 
-            <div className="bento-3">
-              <section className="card hero-mint">
-                <div className="hero-tag">Sleep & Body</div>
+            <div className="bento-4" style={{ alignItems: "stretch" }}>
+              <section className="card hero-mint" style={{ display: "flex", flexDirection: "column" }}>
+                <div className="card-head" style={{ marginBottom: 4 }}>
+                  <div className="hero-tag">Sleep & Body</div>
+                  <button className="btn-ghost" title="View Sleep & Body Chart" onClick={() => setCardChartModal("sleep")} style={{ display: "inline-flex", alignItems: "center", padding: 6 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  </button>
+                </div>
                 <div className="hero-num">{draft.sleep ? fmtHours(draft.sleep) : "—"}</div>
                 <div className="grid-2-tight">
                   {numInput("Sleep (min)", "sleep")}
@@ -1332,8 +1307,13 @@ export default function ChartsDashboard() {
                 </div>
               </section>
 
-              <section className="card hero-blue">
-                <div className="hero-tag">Time & Screens</div>
+              <section className="card hero-blue" style={{ display: "flex", flexDirection: "column" }}>
+                <div className="card-head" style={{ marginBottom: 4 }}>
+                  <div className="hero-tag">Time & Screens</div>
+                  <button className="btn-ghost" title="View Time & Screens Chart" onClick={() => setCardChartModal("time")} style={{ display: "inline-flex", alignItems: "center", padding: 6 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  </button>
+                </div>
                 <div className="hero-num">{fmtHours((draft.mobile || 0) + (draft.pc || 0))}</div>
                 <div className="grid-2-tight">
                   {numInput("School / Work", "work")}
@@ -1344,14 +1324,28 @@ export default function ChartsDashboard() {
                 </div>
               </section>
 
-              <section className="card hero-amber">
-                <div className="hero-tag">Daily Money & Habits</div>
+              <section className="card hero-amber" style={{ display: "flex", flexDirection: "column" }}>
+                <div className="card-head" style={{ marginBottom: 4 }}>
+                  <div className="hero-tag">Daily Money</div>
+                  <button className="btn-ghost" title="View Daily Money Chart" onClick={() => setCardChartModal("money")} style={{ display: "inline-flex", alignItems: "center", padding: 6 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  </button>
+                </div>
                 <div className="hero-num">{fmtPhp((draft.inflow || 0) - (draft.outflow || 0))}</div>
                 <div className="grid-2-tight">
                   {numInput("Manual Inflow (₱)", "inflow", "0.01")}
                   {numInput("Manual Outflow (₱)", "outflow", "0.01")}
                 </div>
-                <div className="counter-grid">
+              </section>
+
+              <section className="card hero-pink" style={{ display: "flex", flexDirection: "column" }}>
+                <div className="card-head" style={{ marginBottom: 4 }}>
+                  <div className="hero-tag">Habits</div>
+                  <button className="btn-ghost" title="View Habits Chart" onClick={() => setCardChartModal("habits")} style={{ display: "inline-flex", alignItems: "center", padding: 6 }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+                  </button>
+                </div>
+                <div className="counter-grid" style={{ marginTop: 8 }}>
                   {counterBox("Shower", "shower")}
                   {counterBox("Defecate", "defecate")}
                   {counterBox("Cuomo", "cuomo")}
@@ -1360,6 +1354,126 @@ export default function ChartsDashboard() {
                 </div>
               </section>
             </div>
+
+            {cardChartModal && (() => {
+              const slice = yearDays.slice(-modalRange);
+              const avg = (fn: (d: DayLog) => number | null) => {
+                const vals = slice.map(fn).filter((v): v is number => v !== null && v > 0);
+                return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
+              };
+              const sum = (fn: (d: DayLog) => number | null) => slice.reduce((a, d) => a + (fn(d) || 0), 0);
+              return (
+                <div
+                  style={{
+                    position: "fixed", inset: 0, background: "rgba(0,0,0,0.65)", backdropFilter: "blur(4px)", zIndex: 999,
+                    display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+                  }}
+                  onClick={() => setCardChartModal(null)}
+                >
+                  <div className="card" style={{ width: "min(820px, 100%)", maxHeight: "90vh", overflowY: "auto", padding: 20 }} onClick={(e) => e.stopPropagation()}>
+                    <div className="card-head" style={{ marginBottom: 12 }}>
+                      <div>
+                        <h3 style={{ margin: 0 }}>
+                          {cardChartModal === "sleep" && "Sleep & Body"}
+                          {cardChartModal === "time" && "Time & Screens"}
+                          {cardChartModal === "money" && "Daily Money"}
+                          {cardChartModal === "habits" && "Habits"}
+                        </h3>
+                        <p className="sub" style={{ margin: "2px 0 0" }}>Last {modalRange} days in {selectedYear}</p>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <div className="seg-control">
+                          {([14, 30, 90] as const).map((r) => (
+                            <button key={r} className={`seg-btn ${modalRange === r ? "active" : ""}`} onClick={() => setModalRange(r)}>{r}D</button>
+                          ))}
+                        </div>
+                        <button className="btn-ghost" onClick={() => setCardChartModal(null)} aria-label="Close modal" style={{ display: "inline-flex", padding: 6 }}>
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="bento-3" style={{ marginBottom: 14 }}>
+                      {cardChartModal === "sleep" && (
+                        <>
+                          <div className="vital-tile vt-green"><span>Avg Sleep</span><strong>{fmtHours(avg((d) => d.sleep))}</strong></div>
+                          <div className="vital-tile vt-cyan"><span>Avg Sleep In</span><strong>{fmtMinFromMidnight(avg((d) => d.sleepIn))}</strong></div>
+                          <div className="vital-tile vt-pink"><span>Avg Awake</span><strong>{fmtMinFromMidnight(avg((d) => d.sleepOut))}</strong></div>
+                        </>
+                      )}
+                      {cardChartModal === "time" && (
+                        <>
+                          <div className="vital-tile vt-amber"><span>Total Work</span><strong>{fmtHours(sum((d) => d.work))}</strong></div>
+                          <div className="vital-tile vt-cyan"><span>Total Screen</span><strong>{fmtHours(sum((d) => (d.mobile || 0) + (d.pc || 0)))}</strong></div>
+                          <div className="vital-tile vt-pink"><span>Total Outside</span><strong>{fmtHours(sum((d) => d.outside))}</strong></div>
+                        </>
+                      )}
+                      {cardChartModal === "money" && (
+                        <>
+                          <div className="vital-tile vt-green"><span>Total Inflow</span><strong>{fmtPhp(sum((d) => d.inflow))}</strong></div>
+                          <div className="vital-tile vt-pink"><span>Total Outflow</span><strong>{fmtPhp(sum((d) => d.outflow))}</strong></div>
+                          <div className="vital-tile vt-amber"><span>Net</span><strong>{fmtPhp(sum((d) => (d.inflow || 0) - (d.outflow || 0)))}</strong></div>
+                        </>
+                      )}
+                      {cardChartModal === "habits" && (
+                        <>
+                          <div className="vital-tile vt-cyan"><span>Showers</span><strong>{sum((d) => d.shower)}</strong></div>
+                          <div className="vital-tile vt-amber"><span>Cuomo</span><strong>{sum((d) => d.cuomo)}</strong></div>
+                          <div className="vital-tile vt-pink"><span>Alcohol</span><strong>{sum((d) => d.alcohol)}</strong></div>
+                        </>
+                      )}
+                    </div>
+                    <ResponsiveContainer width="100%" height={280}>
+                      {cardChartModal === "sleep" ? (
+                        <LineChart data={slice}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                          <XAxis dataKey="date" stroke={axisStroke} tickFormatter={(d) => String(d).slice(5)} />
+                          <YAxis stroke={axisStroke} />
+                          <Tooltip contentStyle={tooltipStyle} />
+                          <Legend />
+                          <Line type="monotone" dataKey="sleep" name="Sleep (m)" stroke="#10b981" strokeWidth={2} />
+                          <Line type="monotone" dataKey="sleepIn" name="Sleep In (m)" stroke="#3b82f6" strokeWidth={2} />
+                          <Line type="monotone" dataKey="sleepOut" name="Awake (m)" stroke="#ef4444" strokeWidth={2} />
+                        </LineChart>
+                      ) : cardChartModal === "time" ? (
+                        <BarChart data={slice}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                          <XAxis dataKey="date" stroke={axisStroke} tickFormatter={(d) => String(d).slice(5)} />
+                          <YAxis stroke={axisStroke} />
+                          <Tooltip contentStyle={tooltipStyle} />
+                          <Legend />
+                          <Bar dataKey="work" stackId="t" name="Work" fill="#f59e0b" />
+                          <Bar dataKey="outside" stackId="t" name="Outside" fill="#ef4444" />
+                          <Bar dataKey="mobile" stackId="t" name="Mobile" fill="#10b981" />
+                          <Bar dataKey="pc" stackId="t" name="PC" fill="#f97316" />
+                        </BarChart>
+                      ) : cardChartModal === "money" ? (
+                        <BarChart data={slice}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                          <XAxis dataKey="date" stroke={axisStroke} tickFormatter={(d) => String(d).slice(5)} />
+                          <YAxis stroke={axisStroke} />
+                          <Tooltip contentStyle={tooltipStyle} />
+                          <Legend />
+                          <Bar dataKey="inflow" name="Inflow (₱)" fill="#10b981" />
+                          <Bar dataKey="outflow" name="Outflow (₱)" fill="#ef4444" />
+                        </BarChart>
+                      ) : (
+                        <BarChart data={slice}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                          <XAxis dataKey="date" stroke={axisStroke} tickFormatter={(d) => String(d).slice(5)} />
+                          <YAxis stroke={axisStroke} />
+                          <Tooltip contentStyle={tooltipStyle} />
+                          <Legend />
+                          <Bar dataKey="shower" stackId="h" name="Shower" fill="#3b82f6" />
+                          <Bar dataKey="defecate" stackId="h" name="Defecate" fill="#ef4444" />
+                          <Bar dataKey="cuomo" stackId="h" name="Cuomo" fill="#f59e0b" />
+                          <Bar dataKey="alcohol" stackId="h" name="Alcohol" fill="#10b981" />
+                        </BarChart>
+                      )}
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid-2-wide">
               <section className="card">
@@ -1835,31 +1949,65 @@ export default function ChartsDashboard() {
         {/* WATCHLIST TAB */}
         {tab === "lists" && listsSub === "watchlist" && (
           <div className="page-stack">
-            <div className="page-header">
-              <div className="date-bar" style={{ flexWrap: "wrap" }}>
-                <input type="text" value={watchTitle} onChange={(e) => setWatchTitle(e.target.value)} placeholder="Title..." style={{ minWidth: 180 }} />
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h3>Watchlist &amp; Reading</h3>
+                  <p className="sub">{watchList.length} items · {watchList.filter((w) => w.status === "Done").length} completed</p>
+                </div>
+              </div>
+              <div className="date-bar" style={{ flexWrap: "wrap", gap: 8 }}>
+                <input type="text" value={watchTitle} onChange={(e) => setWatchTitle(e.target.value)} placeholder="Title..." style={{ minWidth: 180, flex: 1 }} />
                 <select value={watchType} onChange={(e) => setWatchType(e.target.value as WatchItem["type"])} style={{ padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
                   <option value="Series">Series</option>
                   <option value="Movie">Movie</option>
                   <option value="Anime">Anime</option>
                   <option value="Book">Book</option>
                 </select>
+                {watchType === "Book" && (
+                  <input type="number" min={0} value={watchPages} onChange={(e) => setWatchPages(e.target.value)} placeholder="Pages" style={{ width: 95 }} />
+                )}
+                {(watchType === "Movie" || watchType === "Series" || watchType === "Anime") && (
+                  <input type="number" min={0} value={watchMinutes} onChange={(e) => setWatchMinutes(e.target.value)} placeholder="Minutes" style={{ width: 95 }} />
+                )}
+                {(watchType === "Series" || watchType === "Anime") && (
+                  <input type="number" min={0} value={watchEpisodes} onChange={(e) => setWatchEpisodes(e.target.value)} placeholder="Episodes" style={{ width: 95 }} />
+                )}
                 <button className="btn-primary" onClick={() => {
                   if (!watchTitle.trim()) return;
-                  setWatchList((p) => [{ id: "w" + Date.now(), title: watchTitle.trim(), type: watchType, status: "To Watch" }, ...p]);
+                  const item: WatchItem = {
+                    id: "w" + Date.now(),
+                    title: watchTitle.trim(),
+                    type: watchType,
+                    status: "To Watch",
+                    ...(watchType === "Book" && watchPages ? { pages: Number(watchPages) } : {}),
+                    ...(watchType !== "Book" && watchMinutes ? { minutes: Number(watchMinutes) } : {}),
+                    ...((watchType === "Series" || watchType === "Anime") && watchEpisodes ? { episodes: Number(watchEpisodes) } : {}),
+                  };
+                  setWatchList((p) => [item, ...p]);
                   setWatchTitle("");
+                  setWatchPages("");
+                  setWatchMinutes("");
+                  setWatchEpisodes("");
                 }}>+ Add</button>
               </div>
-            </div>
+            </section>
             <section className="card">
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Title</th><th>Type</th><th>Status</th><th></th></tr></thead>
+                  <thead><tr><th>Title</th><th>Type</th><th>Details</th><th>Status</th><th></th></tr></thead>
                   <tbody>
                     {watchList.map((w) => (
                       <tr key={w.id}>
                         <td><b>{w.title}</b></td>
-                        <td>{w.type}</td>
+                        <td><span className="tag">{w.type}</span></td>
+                        <td className="sub">
+                          {[
+                            w.pages ? `${w.pages} pages` : null,
+                            w.episodes ? `${w.episodes} eps` : null,
+                            w.minutes ? `${w.minutes} min` : null,
+                          ].filter(Boolean).join(" · ") || "—"}
+                        </td>
                         <td>
                           <button
                             className={`tag ${w.status === "Done" ? "tag-green" : "tag-red"}`}
@@ -1877,6 +2025,69 @@ export default function ChartsDashboard() {
                   </tbody>
                 </table>
               </div>
+            </section>
+          </div>
+        )}
+
+        {/* SYSTEM SETTINGS TAB */}
+        {tab === "settings" && (
+          <div className="page-stack">
+            <div className="page-header">
+              <div>
+                <h1>System Settings</h1>
+                <p className="sub">Manage your custom tags, accounts, and Supabase sync</p>
+              </div>
+            </div>
+
+            <section className="card">
+              <h3>Custom Tags &amp; Dropdowns</h3>
+              <div className="date-bar" style={{ flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                <select value={newTagGroup} onChange={(e) => setNewTagGroup(e.target.value as keyof typeof DEFAULT_TAGS)} style={{ padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
+                  <option value="categories">Categories</option>
+                  <option value="sources">Sources</option>
+                  <option value="destinations">Destinations</option>
+                  <option value="modes">Payment Modes</option>
+                  <option value="apps">Apps</option>
+                </select>
+                <input type="text" value={newTagText} onChange={(e) => setNewTagText(e.target.value)} placeholder="New tag name..." style={{ minWidth: 200 }} />
+                <button className="btn-primary" onClick={() => {
+                  const val = newTagText.trim();
+                  if (!val) return;
+                  setTags((prev) => ({
+                    ...prev,
+                    [newTagGroup]: prev[newTagGroup].includes(val) ? prev[newTagGroup] : [...prev[newTagGroup], val],
+                  }));
+                  setNewTagText("");
+                }}>+ Add Tag</button>
+              </div>
+
+              <div className="grid-2-wide">
+                {(["categories", "sources", "destinations", "modes", "apps"] as (keyof typeof DEFAULT_TAGS)[]).map((grp) => {
+                  const list = tags[grp] || [];
+                  return (
+                  <div key={grp} style={{ padding: 12, borderRadius: 10, border: "1px solid var(--border)" }}>
+                    <strong style={{ textTransform: "capitalize", display: "block", marginBottom: 8 }}>{grp} ({list.length})</strong>
+                    <div className="chip-group">
+                      {list.length === 0 ? (
+                        <span className="sub">No {grp} yet.</span>
+                      ) : list.map((item) => (
+                        <span key={item} className="tag" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          {item}
+                          <button className="btn-ghost" style={{ padding: "0 4px", fontSize: 12 }} onClick={() => setTags((prev) => ({ ...prev, [grp]: (prev[grp] || []).filter((x) => x !== item) }))}>✕</button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="card">
+              <h3>Supabase &amp; Data</h3>
+              <p className="sub">
+                Status: <b>{session ? `Signed in as ${session.user.email}` : "Not signed in (changes are in memory only)"}</b>
+              </p>
             </section>
           </div>
         )}
@@ -1996,48 +2207,6 @@ export default function ChartsDashboard() {
                         <Tooltip contentStyle={tooltipStyle} />
                         <Legend />
                       </PieChart>
-                    </ResponsiveContainer>
-                  </section>
-                </div>
-
-                {/* Correlation Scatter Plots */}
-                <div className="grid-2-wide">
-                  <section className="card">
-                    <h3>Outside Time vs Screen Time (min)</h3>
-                    <ResponsiveContainer width="100%" height={240}>
-                      <ScatterChart>
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis type="number" dataKey="outside" name="Outside" stroke={axisStroke} unit="m" />
-                        <YAxis type="number" dataKey="screen" name="Screen" stroke={axisStroke} unit="m" />
-                        <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: "3 3" }} />
-                        <Scatter
-                          name="Days"
-                          data={yearDays.map((d) => ({
-                            outside: d.outside || 0,
-                            screen: (d.mobile || 0) + (d.pc || 0),
-                          }))}
-                          fill="#3b82f6"
-                        />
-                      </ScatterChart>
-                    </ResponsiveContainer>
-                  </section>
-                  <section className="card">
-                    <h3>Sleep vs Gaming (min)</h3>
-                    <ResponsiveContainer width="100%" height={240}>
-                      <ScatterChart>
-                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis type="number" dataKey="gaming" name="Gaming" stroke={axisStroke} unit="m" />
-                        <YAxis type="number" dataKey="sleep" name="Sleep" stroke={axisStroke} unit="m" />
-                        <Tooltip contentStyle={tooltipStyle} cursor={{ strokeDasharray: "3 3" }} />
-                        <Scatter
-                          name="Days"
-                          data={yearDays.filter((d) => d.sleep && d.sleep > 0).map((d) => ({
-                            gaming: d.gaming || 0,
-                            sleep: d.sleep || 0,
-                          }))}
-                          fill="#10b981"
-                        />
-                      </ScatterChart>
                     </ResponsiveContainer>
                   </section>
                 </div>
