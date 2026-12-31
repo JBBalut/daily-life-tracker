@@ -691,6 +691,165 @@ export default function ChartsDashboard() {
     };
   }, [yearDays, yearTransactions]);
 
+  const fmtMinFromMidnight = (mins: number | null) => {
+    if (mins === null || Number.isNaN(mins)) return "—";
+    const norm = ((Math.round(mins) % 1440) + 1440) % 1440;
+    const h24 = Math.floor(norm / 60);
+    const m = norm % 60;
+    const ampm = h24 >= 12 ? "PM" : "AM";
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
+  };
+
+  const annualBreakdown = useMemo(() => {
+    const FULL_MONTHS = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December",
+    ];
+    const buckets = Array.from({ length: 12 }, (_, i) => ({
+      month: FULL_MONTHS[i],
+      short: MONTHS[i],
+      days: 0,
+      sleep: 0,
+      outside: 0,
+      work: 0,
+      mobile: 0,
+      pc: 0,
+      unaccounted: 0,
+      shower: 0,
+      defecate: 0,
+      cuomo: 0,
+      alcohol: 0,
+      inflow: 0,
+      outflow: 0,
+      gaming: 0,
+      sleepInSum: 0,
+      sleepInN: 0,
+      sleepOutSum: 0,
+      sleepOutN: 0,
+    }));
+
+    let allSleepInSum = 0, allSleepInN = 0;
+    let allSleepOutSum = 0, allSleepOutN = 0;
+
+    for (const d of yearDays) {
+      const mIdx = Number(d.date.slice(5, 7)) - 1;
+      const b = buckets[mIdx];
+      if (!b) continue;
+      const hasAnyTime = d.sleep !== null || d.outside !== null || d.work !== null || d.mobile !== null || d.pc !== null;
+      if (hasAnyTime) b.days += 1;
+      b.sleep += d.sleep || 0;
+      b.outside += d.outside || 0;
+      b.work += d.work || 0;
+      b.mobile += d.mobile || 0;
+      b.pc += d.pc || 0;
+      b.shower += d.shower || 0;
+      b.defecate += d.defecate || 0;
+      b.cuomo += d.cuomo || 0;
+      b.alcohol += d.alcohol || 0;
+      b.inflow += d.inflow || 0;
+      b.outflow += d.outflow || 0;
+      b.gaming += d.gaming || 0;
+      if (d.sleepIn !== null) {
+        b.sleepInSum += d.sleepIn;
+        b.sleepInN += 1;
+        allSleepInSum += d.sleepIn;
+        allSleepInN += 1;
+      }
+      if (d.sleepOut !== null) {
+        b.sleepOutSum += d.sleepOut;
+        b.sleepOutN += 1;
+        allSleepOutSum += d.sleepOut;
+        allSleepOutN += 1;
+      }
+    }
+
+    const rows = buckets.map((b) => {
+      const tracked = b.sleep + b.outside + b.work + b.mobile + b.pc;
+      const totalMins = b.days * 1440;
+      const unaccounted = Math.max(0, totalMins - tracked);
+      const denom = totalMins > 0 ? totalMins : tracked;
+      const pct = (v: number) => (denom > 0 ? ((v / denom) * 100).toFixed(1) : "0.0");
+      return {
+        month: b.month,
+        short: b.short,
+        sleep: Math.round(b.sleep),
+        outside: Math.round(b.outside),
+        work: Math.round(b.work),
+        mobile: Math.round(b.mobile),
+        pc: Math.round(b.pc),
+        unaccounted: Math.round(unaccounted),
+        shower: Number(b.shower.toFixed(2)),
+        defecate: Number(b.defecate.toFixed(2)),
+        cuomo: Number(b.cuomo.toFixed(2)),
+        alcohol: Number(b.alcohol.toFixed(2)),
+        inflow: Math.round(b.inflow),
+        outflow: Math.round(b.outflow),
+        gaming: Math.round(b.gaming),
+        sleepIn: b.sleepInN > 0 ? Math.round(b.sleepInSum / b.sleepInN) : null,
+        sleepOut: b.sleepOutN > 0 ? Math.round(b.sleepOutSum / b.sleepOutN) : null,
+        sleepPct: pct(b.sleep),
+        outsidePct: pct(b.outside),
+        workPct: pct(b.work),
+        mobilePct: pct(b.mobile),
+        pcPct: pct(b.pc),
+        combinedScreenPct: pct(b.mobile + b.pc),
+      };
+    });
+
+    const sum = (fn: (r: typeof rows[number]) => number) => rows.reduce((a, r) => a + fn(r), 0);
+    const totalSleep = sum((r) => r.sleep);
+    const totalOutside = sum((r) => r.outside);
+    const totalWork = sum((r) => r.work);
+    const totalMobile = sum((r) => r.mobile);
+    const totalPc = sum((r) => r.pc);
+    const totalUnaccounted = sum((r) => r.unaccounted);
+    const totalShower = sum((r) => r.shower);
+    const totalDefecate = sum((r) => r.defecate);
+    const totalCuomo = sum((r) => r.cuomo);
+    const totalAlcohol = sum((r) => r.alcohol);
+    const totalInflow = sum((r) => r.inflow);
+    const totalOutflow = sum((r) => r.outflow);
+    const totalGaming = sum((r) => r.gaming);
+
+    const activeMonths = rows.filter((r) => r.inflow > 0 || r.outflow > 0 || r.gaming > 0 || r.sleep > 0).length || 12;
+
+    return {
+      rows,
+      totals: {
+        sleep: totalSleep,
+        outside: totalOutside,
+        work: totalWork,
+        mobile: totalMobile,
+        pc: totalPc,
+        unaccounted: totalUnaccounted,
+        shower: totalShower,
+        defecate: totalDefecate,
+        cuomo: totalCuomo,
+        alcohol: totalAlcohol,
+        inflow: totalInflow,
+        outflow: totalOutflow,
+        gaming: totalGaming,
+        inflowAvg: Math.round(totalInflow / activeMonths),
+        outflowAvg: Math.round(totalOutflow / activeMonths),
+        gamingAvg: (totalGaming / activeMonths).toFixed(1),
+        avgSleepIn: allSleepInN > 0 ? Math.round(allSleepInSum / allSleepInN) : null,
+        avgSleepOut: allSleepOutN > 0 ? Math.round(allSleepOutSum / allSleepOutN) : null,
+      },
+      timeSharePie: [
+        { name: "Sleep", value: totalSleep, color: "#3b82f6" },
+        { name: "Outside Time", value: totalOutside, color: "#ef4444" },
+        { name: "School/Work", value: totalWork, color: "#f59e0b" },
+        { name: "Mobile Screen Time", value: totalMobile, color: "#10b981" },
+        { name: "PC Screen Time", value: totalPc, color: "#f97316" },
+        { name: "Unaccounted", value: totalUnaccounted, color: "#06b6d4" },
+      ].filter((x) => x.value > 0),
+      inflowPie: rows.filter((r) => r.inflow > 0).map((r) => ({ name: r.month, value: r.inflow })),
+      outflowPie: rows.filter((r) => r.outflow > 0).map((r) => ({ name: r.month, value: r.outflow })),
+      gamingPie: rows.filter((r) => r.gaming > 0).map((r) => ({ name: r.month, value: r.gaming })),
+    };
+  }, [yearDays]);
+
   const monthDays = useMemo(() => {
     const mm = String(selectedMonthIdx + 1).padStart(2, "0");
     return yearDays.filter((d) => d.date.slice(5, 7) === mm).map((d) => ({ ...d, dayNum: d.date.slice(8, 10) }));
@@ -1915,22 +2074,34 @@ export default function ChartsDashboard() {
 
                 <div className="grid-2-wide">
                   <section className="card">
-                    <h3>Sleep In vs. Sleep Out</h3>
-                    <ResponsiveContainer width="100%" height={240}>
-                      <LineChart data={monthly}>
+                    <div className="card-head">
+                      <div>
+                        <h3>Baseline: 12:00 AM = 0th minute (Sleep In &amp; Awake)</h3>
+                        <p className="sub">
+                          Avg Sleep In: <b>{fmtMinFromMidnight(annualBreakdown.totals.avgSleepIn)}</b> ({annualBreakdown.totals.avgSleepIn ?? "—"}m)
+                          {" · "}
+                          Avg Awake: <b>{fmtMinFromMidnight(annualBreakdown.totals.avgSleepOut)}</b> ({annualBreakdown.totals.avgSleepOut ?? "—"}m)
+                        </p>
+                      </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <LineChart data={annualBreakdown.rows}>
                         <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
-                        <XAxis dataKey="month" stroke={axisStroke} />
+                        <XAxis dataKey="short" stroke={axisStroke} />
                         <YAxis stroke={axisStroke} />
-                        <Tooltip contentStyle={tooltipStyle} />
+                        <Tooltip
+                          contentStyle={tooltipStyle}
+                          formatter={(val: any, name: any) => [`${val}m (${fmtMinFromMidnight(Number(val))})`, name]}
+                        />
                         <Legend />
-                        <Line type="monotone" dataKey="sleepIn" name="Sleep In" stroke="#3b82f6" strokeWidth={2.5} />
-                        <Line type="monotone" dataKey="sleepOut" name="Sleep Out" stroke="#10b981" strokeWidth={2.5} />
+                        <Line type="monotone" dataKey="sleepIn" name="Sleep In" stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 4 }} connectNulls />
+                        <Line type="monotone" dataKey="sleepOut" name="Awake" stroke="#ef4444" strokeWidth={2.5} dot={{ r: 4 }} connectNulls />
                       </LineChart>
                     </ResponsiveContainer>
                   </section>
                   <section className="card">
                     <h3>Money In vs. Out + Net (₱)</h3>
-                    <ResponsiveContainer width="100%" height={240}>
+                    <ResponsiveContainer width="100%" height={260}>
                       <ComposedChart data={monthly}>
                         <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                         <XAxis dataKey="month" stroke={axisStroke} />
@@ -1944,6 +2115,133 @@ export default function ChartsDashboard() {
                     </ResponsiveContainer>
                   </section>
                 </div>
+
+                {/* Annual Breakdown Charts (Stacked Bars, Pies, Donut & Table) */}
+                <div className="grid-2-wide">
+                  <section className="card">
+                    <h3>
+                      Time Breakdown — S ({annualBreakdown.totals.sleep.toLocaleString()}), OT ({annualBreakdown.totals.outside.toLocaleString()}), S/W ({annualBreakdown.totals.work.toLocaleString()}), MST ({annualBreakdown.totals.mobile.toLocaleString()}), PCST ({annualBreakdown.totals.pc.toLocaleString()}), Unaccounted ({annualBreakdown.totals.unaccounted.toLocaleString()})
+                    </h3>
+                    <ResponsiveContainer width="100%" height={360}>
+                      <BarChart data={annualBreakdown.rows} layout="vertical" margin={{ left: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis type="number" stroke={axisStroke} />
+                        <YAxis type="category" dataKey="month" stroke={axisStroke} width={80} />
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend />
+                        <Bar dataKey="sleep" stackId="time" name="Sleep" fill="#3b82f6" />
+                        <Bar dataKey="outside" stackId="time" name="Outside Time" fill="#ef4444" />
+                        <Bar dataKey="work" stackId="time" name="School/Work" fill="#f59e0b" />
+                        <Bar dataKey="mobile" stackId="time" name="Mobile Screen" fill="#10b981" />
+                        <Bar dataKey="pc" stackId="time" name="PC Screen" fill="#f97316" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </section>
+
+                  <section className="card">
+                    <h3>
+                      Habits — S ({annualBreakdown.totals.shower}), D ({annualBreakdown.totals.defecate}), C ({annualBreakdown.totals.cuomo}), A ({annualBreakdown.totals.alcohol})
+                    </h3>
+                    <ResponsiveContainer width="100%" height={360}>
+                      <BarChart data={annualBreakdown.rows} layout="vertical" margin={{ left: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                        <XAxis type="number" stroke={axisStroke} />
+                        <YAxis type="category" dataKey="month" stroke={axisStroke} width={80} />
+                        <Tooltip contentStyle={tooltipStyle} />
+                        <Legend />
+                        <Bar dataKey="shower" stackId="hab" name="Shower" fill="#3b82f6" />
+                        <Bar dataKey="defecate" stackId="hab" name="Defecate" fill="#ef4444" />
+                        <Bar dataKey="cuomo" stackId="hab" name="Cuomo" fill="#f59e0b" />
+                        <Bar dataKey="alcohol" stackId="hab" name="Alcohol" fill="#10b981" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </section>
+                </div>
+
+                <div className="grid-2-wide">
+                  <section className="card">
+                    <h3>Money Inflow ({fmtPhp(annualBreakdown.totals.inflow)} — {fmtPhp(annualBreakdown.totals.inflowAvg)}/mo)</h3>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <PieChart>
+                        <Pie data={annualBreakdown.inflowPie} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(1)}%`}>
+                          {annualBreakdown.inflowPie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => fmtPhp(Number(v))} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </section>
+
+                  <section className="card">
+                    <h3>Money Outflow ({fmtPhp(annualBreakdown.totals.outflow)} — {fmtPhp(annualBreakdown.totals.outflowAvg)}/mo)</h3>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <PieChart>
+                        <Pie data={annualBreakdown.outflowPie} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(1)}%`}>
+                          {annualBreakdown.outflowPie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => fmtPhp(Number(v))} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </section>
+                </div>
+
+                <div className="grid-2-wide">
+                  <section className="card">
+                    <h3>Gaming — {annualBreakdown.totals.gaming.toLocaleString()} minutes / {annualBreakdown.totals.gamingAvg} ave</h3>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <PieChart>
+                        <Pie data={annualBreakdown.gamingPie} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={90} label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(1)}%`}>
+                          {annualBreakdown.gamingPie.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => `${v} min`} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </section>
+
+                  <section className="card">
+                    <h3>Time share spent per cent</h3>
+                    <ResponsiveContainer width="100%" height={280}>
+                      <PieChart>
+                        <Pie data={annualBreakdown.timeSharePie} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={55} outerRadius={90} label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(1)}%`}>
+                          {annualBreakdown.timeSharePie.map((entry, i) => <Cell key={i} fill={entry.color} />)}
+                        </Pie>
+                        <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => `${Number(v).toLocaleString()} min`} />
+                        <Legend />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </section>
+                </div>
+
+                <section className="card">
+                  <h3>Monthly Time Share (%)</h3>
+                  <div style={{ overflowX: "auto" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.12)", textAlign: "left" }}>
+                          <th style={{ padding: "8px 10px" }}>Month</th>
+                          <th style={{ padding: "8px 10px" }}>Sleep</th>
+                          <th style={{ padding: "8px 10px" }}>Outside</th>
+                          <th style={{ padding: "8px 10px" }}>School / Work</th>
+                          <th style={{ padding: "8px 10px" }}>Mobile</th>
+                          <th style={{ padding: "8px 10px" }}>PC</th>
+                          <th style={{ padding: "8px 10px" }}>Combined Screen</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {annualBreakdown.rows.map((r) => (
+                          <tr key={r.month} style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                            <td style={{ padding: "8px 10px", fontWeight: 600 }}>{r.month}</td>
+                            <td style={{ padding: "8px 10px" }}>{r.sleepPct}%</td>
+                            <td style={{ padding: "8px 10px" }}>{r.outsidePct}%</td>
+                            <td style={{ padding: "8px 10px" }}>{r.workPct}%</td>
+                            <td style={{ padding: "8px 10px" }}>{r.mobilePct}%</td>
+                            <td style={{ padding: "8px 10px" }}>{r.pcPct}%</td>
+                            <td style={{ padding: "8px 10px", fontWeight: 600 }}>{r.combinedScreenPct}%</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
               </>
             )}
 
