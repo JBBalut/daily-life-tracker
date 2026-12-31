@@ -301,11 +301,12 @@ export default function ChartsDashboard() {
     if (!supabase || !session) return;
     const uid = session.user.id;
     (async () => {
-      const [dl, tx, md, pr] = await Promise.all([
+      const [dl, tx, md, pr, us] = await Promise.all([
         supabase.from("daily_life_tracker-daily_logs").select("*").eq("user_id", uid).order("log_date", { ascending: true }),
         supabase.from("daily_life_tracker-transactions").select("*").eq("user_id", uid).order("tx_date", { ascending: false }),
         supabase.from("daily_life_tracker-media_items").select("*").eq("user_id", uid).order("created_at", { ascending: false }),
         supabase.from("daily_life_tracker-predictions").select("*").eq("user_id", uid).order("created_at", { ascending: true }),
+        supabase.from("daily_life_tracker-user_state").select("state_key, state_value").eq("user_id", uid),
       ]);
       if (dl.data) {
         setDaysData(dl.data.map((r: any) => ({
@@ -337,8 +338,38 @@ export default function ChartsDashboard() {
           id: p.id, text: p.text, status: p.status,
         })));
       }
+      if (us.data) {
+        for (const row of us.data as { state_key: string; state_value: any }[]) {
+          if (row.state_key === "tags" && row.state_value && typeof row.state_value === "object") setTags(row.state_value);
+          else if (row.state_key === "accounts" && row.state_value && typeof row.state_value === "object") setAccounts(row.state_value);
+          else if (row.state_key === "templates" && Array.isArray(row.state_value)) setTemplates(row.state_value);
+          else if (row.state_key === "loans" && Array.isArray(row.state_value)) setLoans(row.state_value);
+          else if (row.state_key === "props" && Array.isArray(row.state_value)) setProperties(row.state_value);
+          else if (row.state_key === "watchList" && Array.isArray(row.state_value) && (!md.data || md.data.length === 0)) setWatchList(row.state_value);
+          else if (row.state_key === "preds" && Array.isArray(row.state_value) && (!pr.data || pr.data.length === 0)) setPreds(row.state_value);
+        }
+      }
+      userStateHydratedRef.current = true;
     })();
   }, [session]);
+
+  const userStateHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!supabase || !session || !userStateHydratedRef.current) return;
+    const uid = session.user.id;
+    const rows = [
+      { user_id: uid, state_key: "tags", state_value: tags },
+      { user_id: uid, state_key: "accounts", state_value: accounts },
+      { user_id: uid, state_key: "templates", state_value: templates },
+      { user_id: uid, state_key: "loans", state_value: loans },
+      { user_id: uid, state_key: "props", state_value: properties },
+      { user_id: uid, state_key: "watchList", state_value: watchList },
+      { user_id: uid, state_key: "preds", state_value: preds },
+    ];
+    supabase.from("daily_life_tracker-user_state").upsert(rows, { onConflict: "user_id,state_key" }).then(({ error }) => {
+      if (error) console.error("Failed to sync user state:", error);
+    });
+  }, [session, tags, accounts, templates, loans, properties, watchList, preds]);
 
   useEffect(() => {
     const found = daysData.find((d) => d.date === activeDate);
@@ -996,6 +1027,7 @@ export default function ChartsDashboard() {
         supabase.from("daily_life_tracker-properties").delete().eq("user_id", uid),
         supabase.from("daily_life_tracker-loans").delete().eq("user_id", uid),
         supabase.from("daily_life_tracker-budgets").delete().eq("user_id", uid),
+        supabase.from("daily_life_tracker-user_state").delete().eq("user_id", uid),
       ]);
     }
     setSaveMsg("All data reset to zero.");
