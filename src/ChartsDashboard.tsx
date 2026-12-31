@@ -280,7 +280,7 @@ export default function ChartsDashboard() {
         setDaysData(dl.data.map((r: any) => ({
           date: r.log_date,
           sleepIn: r.sleep_in_min, sleepOut: r.sleep_out_min, weight: r.weight_kg, sleep: r.sleep_mins,
-          inflow: 0, outflow: 0, outside: r.outside_mins, work: r.work_mins,
+          inflow: Number(r.inflow || 0), outflow: Number(r.outflow || 0), outside: r.outside_mins, work: r.work_mins,
           mobile: r.mobile_mins, pc: r.pc_mins, gaming: r.gaming_mins,
           shower: r.shower, defecate: r.defecate, cuomo: r.cuomo, alcohol: r.alcohol, shed: r.shed,
           steps: r.steps, appMinutes: r.app_minutes || {},
@@ -938,6 +938,8 @@ export default function ChartsDashboard() {
           sleep_in_min: d.sleepIn,
           sleep_out_min: d.sleepOut,
           weight_kg: d.weight,
+          inflow: d.inflow || 0,
+          outflow: d.outflow || 0,
           outside_mins: d.outside,
           work_mins: d.work,
           mobile_mins: d.mobile,
