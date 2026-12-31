@@ -209,6 +209,7 @@ export default function ChartsDashboard() {
   const [watchEpisodes, setWatchEpisodes] = useState("");
   const [cardChartModal, setCardChartModal] = useState<null | "sleep" | "time" | "money" | "habits">(null);
   const [modalRange, setModalRange] = useState<14 | 30 | 90>(14);
+  const [chartAggMode, setChartAggMode] = useState<"sum" | "avg" | "pct">("sum");
   const [preds, setPreds] = useState<PredItem[]>(() => DEFAULT_PREDS);
   const [predText, setPredText] = useState("");
   const [loans, setLoans] = useState<LoanItem[]>(() => []);
@@ -2258,16 +2259,41 @@ export default function ChartsDashboard() {
                 <section className="card">
                   <div className="card-head">
                     <h3>Month by Month — {activeBarMeta.label}</h3>
-                    <div className="chip-group">
-                      {METRICS.map((m) => <button key={m.key} className={`chip ${barMetric === m.key ? "active" : ""}`} onClick={() => setBarMetric(m.key)}>{m.short}</button>)}
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                      <div className="seg-control">
+                        {(["sum", "avg", "pct"] as const).map((m) => (
+                          <button key={m} className={`seg-btn ${chartAggMode === m ? "active" : ""}`} onClick={() => setChartAggMode(m)}>
+                            {m === "sum" ? "Sum" : m === "avg" ? "Avg" : "%"}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="chip-group">
+                        {METRICS.map((m) => <button key={m.key} className={`chip ${barMetric === m.key ? "active" : ""}`} onClick={() => setBarMetric(m.key)}>{m.short}</button>)}
+                      </div>
                     </div>
                   </div>
                   <ResponsiveContainer width="100%" height={280}>
-                    <BarChart data={monthly}>
+                    <BarChart
+                      data={(() => {
+                        const total = monthly.reduce((a, r) => a + (Number(r[barMetric]) || 0), 0);
+                        return monthly.map((r) => {
+                          const raw = Number(r[barMetric]) || 0;
+                          const val =
+                            chartAggMode === "sum"
+                              ? raw
+                              : chartAggMode === "avg"
+                                ? Number((raw / (r.days || 1)).toFixed(1))
+                                : total > 0
+                                  ? Number(((raw / total) * 100).toFixed(1))
+                                  : 0;
+                          return { ...r, [barMetric]: val };
+                        });
+                      })()}
+                    >
                       <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                       <XAxis dataKey="month" stroke={axisStroke} />
-                      <YAxis stroke={axisStroke} />
-                      <Tooltip contentStyle={tooltipStyle} />
+                      <YAxis stroke={axisStroke} unit={chartAggMode === "pct" ? "%" : undefined} />
+                      <Tooltip contentStyle={tooltipStyle} formatter={(v: any) => (chartAggMode === "pct" ? `${v}%` : v)} />
                       <Bar dataKey={barMetric} name={activeBarMeta.label} fill={activeBarMeta.color} radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>

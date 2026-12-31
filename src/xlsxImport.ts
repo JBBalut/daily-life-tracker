@@ -127,40 +127,60 @@ export async function parseTrackerFile(file: File): Promise<ImportResult> {
   for (const name of sheetsToRead) {
     const ws = wb.Sheets[name];
     const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true });
+    let dateCol = 5;
+    for (let r = 0; r < Math.min(15, rows.length); r++) {
+      const row = rows[r];
+      if (!Array.isArray(row)) continue;
+      const idx = row.findIndex((c) => typeof c === "string" && c.trim().toLowerCase() === "date");
+      if (idx !== -1) {
+        dateCol = idx;
+        break;
+      }
+    }
     for (const row of rows) {
       if (!Array.isArray(row)) continue;
-      const rawDate = row[5];
+      const rawDate = row[dateCol];
       let iso = "";
       if (typeof rawDate === "number" && rawDate > 40000 && rawDate < 60000) {
         iso = excelSerialToIso(rawDate);
-      } else if (typeof rawDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawDate.trim())) {
-        iso = rawDate.trim();
+      } else if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
+        iso = rawDate.toISOString().slice(0, 10);
+      } else if (typeof rawDate === "string") {
+        const trimmed = rawDate.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+          iso = trimmed;
+        } else if (trimmed) {
+          const parsed = new Date(trimmed);
+          if (!Number.isNaN(parsed.getTime()) && parsed.getFullYear() >= 2020 && parsed.getFullYear() <= 2035) {
+            iso = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
+          }
+        }
       }
       if (!iso) continue;
 
-      const vNum = toNum(row[21]);
-      const is2027Layout = vNum === null && (toStr(row[21]) !== "" || toStr(row[24]) !== "");
+      const vNum = toNum(row[dateCol + 16]);
+      const is2027Layout = vNum === null && (toStr(row[dateCol + 16]) !== "" || toStr(row[dateCol + 19]) !== "");
 
       byDate.set(iso, {
         date: iso,
-        sleepIn: toNum(row[6]),
-        sleepOut: toNum(row[7]),
-        weight: toNum(row[8]),
-        sleep: toNum(row[9]),
-        inflow: toNum(row[10]),
-        outflow: toNum(row[11]),
-        outside: toNum(row[12]),
-        work: toNum(row[13]),
-        mobile: toNum(row[14]),
-        pc: toNum(row[15]),
-        gaming: toNum(row[16]),
-        shower: toNum(row[17]),
-        defecate: toNum(row[18]),
-        cuomo: toNum(row[19]),
-        alcohol: toNum(row[20]),
+        sleepIn: toNum(row[dateCol + 1]),
+        sleepOut: toNum(row[dateCol + 2]),
+        weight: toNum(row[dateCol + 3]),
+        sleep: toNum(row[dateCol + 4]),
+        inflow: toNum(row[dateCol + 5]),
+        outflow: toNum(row[dateCol + 6]),
+        outside: toNum(row[dateCol + 7]),
+        work: toNum(row[dateCol + 8]),
+        mobile: toNum(row[dateCol + 9]),
+        pc: toNum(row[dateCol + 10]),
+        gaming: toNum(row[dateCol + 11]),
+        shower: toNum(row[dateCol + 12]),
+        defecate: toNum(row[dateCol + 13]),
+        cuomo: toNum(row[dateCol + 14]),
+        alcohol: toNum(row[dateCol + 15]),
         shed: is2027Layout ? 0 : vNum,
-        topApp: is2027Layout ? toStr(row[21]) : toStr(row[22]),
-        highlight: is2027Layout ? toStr(row[24]) : toStr(row[25]),
+        topApp: is2027Layout ? toStr(row[dateCol + 16]) : toStr(row[dateCol + 17]),
+        highlight: is2027Layout ? toStr(row[dateCol + 19]) : toStr(row[dateCol + 20]),
       });
     }
   }
