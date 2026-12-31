@@ -210,6 +210,7 @@ export default function ChartsDashboard() {
   const [cardChartModal, setCardChartModal] = useState<null | "sleep" | "time" | "money" | "habits">(null);
   const [modalRange, setModalRange] = useState<14 | 30 | 90>(14);
   const [chartAggMode, setChartAggMode] = useState<"sum" | "avg" | "pct">("sum");
+  const [netWorthEditing, setNetWorthEditing] = useState(false);
   const [preds, setPreds] = useState<PredItem[]>(() => DEFAULT_PREDS);
   const [predText, setPredText] = useState("");
   const [loans, setLoans] = useState<LoanItem[]>(() => []);
@@ -1582,9 +1583,39 @@ export default function ChartsDashboard() {
                   <h3>Net Worth: {fmtPhp(totalNetWorth)}</h3>
                   <p className="sub">Edit base balances directly or manage accounts.</p>
                 </div>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {!netWorthEditing ? (
+                    <button className="btn-outline" onClick={() => setNetWorthEditing(true)}>Edit Net Worth</button>
+                  ) : (
+                    <>
+                      <button
+                        className="btn-primary"
+                        onClick={async () => {
+                          if (supabase && session) {
+                            const uid = session.user.id;
+                            const { error } = await supabase.from("daily_life_tracker-user_state").upsert([
+                              { user_id: uid, state_key: "accounts", state_value: accounts },
+                              { user_id: uid, state_key: "props", state_value: properties },
+                              { user_id: uid, state_key: "loans", state_value: loans },
+                            ], { onConflict: "user_id,state_key" });
+                            if (error) {
+                              setSaveMsg(`Failed to save net worth: ${error.message}`);
+                              return;
+                            }
+                            setSaveMsg("Net worth saved to Supabase");
+                          } else {
+                            setSaveMsg("Net worth updated (sign in to save to Supabase)");
+                          }
+                          setNetWorthEditing(false);
+                        }}
+                      >
+                        Save Net Worth
+                      </button>
+                      <button className="btn-ghost" onClick={() => setNetWorthEditing(false)}>Done</button>
+                      <button className="btn-outline" onClick={() => { setNewAccName(""); setNewAccBal(""); setAccountModalOpen(true); }}>+ Add Account</button>
+                    </>
+                  )}
                   <button className="btn-outline" onClick={() => setManageMoneyOpen(true)}>Manage Tags & Templates</button>
-                  <button className="btn-primary" onClick={() => { setNewAccName(""); setNewAccBal(""); setAccountModalOpen(true); }}>+ Add Account</button>
                 </div>
               </div>
               <div className="bento-4">
@@ -1592,14 +1623,14 @@ export default function ChartsDashboard() {
                   <div key={acc} className="card balance-card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span className="field-label">{acc}</span>
-                      {acc in accounts && (
+                      {netWorthEditing && acc in accounts && (
                         <button className="btn-ghost" style={{ padding: "2px 6px", fontSize: "0.72rem" }} onClick={() => {
                           const next = { ...accounts }; delete next[acc]; setAccounts(next);
                         }}>✕</button>
                       )}
                     </div>
                     <div className="balance-num">{fmtPhp(bal)}</div>
-                    {acc in accounts && (
+                    {netWorthEditing && acc in accounts && (
                       <input
                         type="number"
                         className="base-bal-input"
