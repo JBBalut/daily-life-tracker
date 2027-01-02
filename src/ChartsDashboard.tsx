@@ -174,6 +174,14 @@ export default function ChartsDashboard() {
     category: "Food", source: "Cash on Hand", destination: "Merchant / Store",
     mode: "Cash on Hand", person: "",
   });
+  const [tplOneTime, setTplOneTime] = useState(false);
+  const [tplSaveCustomTags, setTplSaveCustomTags] = useState(true);
+  const [tplOther, setTplOther] = useState({
+    category: "",
+    source: "",
+    destination: "",
+    mode: "",
+  });
   const [scrubberRange, setScrubberRange] = useState<"day" | "week" | "month">("week");
   const [scrubberMetric, setScrubberMetric] = useState<MetricKey>("sleep");
   const [sheetMonth, setSheetMonth] = useState<number | "all">(11);
@@ -265,6 +273,46 @@ export default function ChartsDashboard() {
     () => Array.from(new Set(["Cash on Hand", ...Object.keys(accounts), ...tags.sources])),
     [accounts, tags.sources]
   );
+
+  const renderSelectWithOthers = (
+  label: string,
+  field: "category" | "source" | "destination" | "mode",
+  options: string[],
+  customPlaceholder: string
+) => {
+  const currentVal = tplDraft[field];
+  const isOther = currentVal === "__others__";
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select
+        value={isOther ? "__others__" : currentVal}
+        onChange={(e) => {
+          const v = e.target.value;
+          setTplDraft({ ...tplDraft, [field]: v });
+          if (v !== "__others__") {
+            setTplOther((prev) => ({ ...prev, [field]: "" }));
+          }
+        }}
+      >
+        {Array.from(new Set(options)).filter(Boolean).map((opt) => (
+          <option key={opt} value={opt}>{opt}</option>
+        ))}
+        <option value="__others__">Others (Custom...)</option>
+      </select>
+      {isOther && (
+        <input
+          type="text"
+          value={tplOther[field]}
+          onChange={(e) => setTplOther((prev) => ({ ...prev, [field]: e.target.value }))}
+          placeholder={customPlaceholder}
+          style={{ marginTop: 6 }}
+          autoFocus
+        />
+      )}
+    </label>
+  );
+};
 
   const saveMoneyState = async (key: string, value: any, label: string) => {
     if (supabase && session) {
@@ -2834,70 +2882,174 @@ export default function ChartsDashboard() {
 
       {/* Add Template Modal (Dropdowns everywhere, no App field) */}
       {tplModalOpen && (
-        <div className="modal-backdrop" onClick={() => setTplModalOpen(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="card-head">
-              <h3>Create Spending / Earning Template</h3>
-              <button className="btn-ghost" onClick={() => setTplModalOpen(false)}>✕</button>
+      <div className="modal-backdrop" onClick={() => setTplModalOpen(false)}>
+        <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="card-head">
+            <h3>Create Spending / Earning Template</h3>
+            <button className="btn-ghost" onClick={() => setTplModalOpen(false)}>✕</button>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+            <div className="seg-control">
+              <button
+                type="button"
+                className={`seg-btn ${tplDraft.type === "spending" ? "active" : ""}`}
+                onClick={() => setTplDraft({ ...tplDraft, type: "spending" })}
+              >
+                Spending
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${tplDraft.type === "earning" ? "active" : ""}`}
+                onClick={() => setTplDraft({ ...tplDraft, type: "earning" })}
+              >
+                Earning
+              </button>
             </div>
-            <div className="seg-control" style={{ marginBottom: 12 }}>
-              <button className={`seg-btn ${tplDraft.type === "spending" ? "active" : ""}`} onClick={() => setTplDraft({ ...tplDraft, type: "spending" })}>Spending</button>
-              <button className={`seg-btn ${tplDraft.type === "earning" ? "active" : ""}`} onClick={() => setTplDraft({ ...tplDraft, type: "earning" })}>Earning</button>
-            </div>
-            <div className="grid-2-tight" style={{ marginBottom: 12 }}>
-              <label className="field">
-                <span>Label</span>
-                <input type="text" value={tplDraft.label} onChange={(e) => setTplDraft({ ...tplDraft, label: e.target.value })} placeholder="e.g. Coffee (-₱50)" />
-              </label>
-              <label className="field">
-                <span>Amount (₱)</span>
-                <input type="number" value={tplDraft.amount || ""} onChange={(e) => setTplDraft({ ...tplDraft, amount: Number(e.target.value) })} placeholder="50" />
-              </label>
-              <label className="field">
-                <span>Category</span>
-                <select value={tplDraft.category} onChange={(e) => setTplDraft({ ...tplDraft, category: e.target.value })}>
-                  {Array.from(new Set([tplDraft.category, ...tags.categories])).filter(Boolean).map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Source (Net Worth Account)</span>
-                <select value={tplDraft.source} onChange={(e) => setTplDraft({ ...tplDraft, source: e.target.value })}>
-                  {accountOptions.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Location</span>
-                <select value={tplDraft.destination} onChange={(e) => setTplDraft({ ...tplDraft, destination: e.target.value })}>
-                  {Array.from(new Set([tplDraft.destination, ...tags.destinations])).filter(Boolean).map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Mode of Payment</span>
-                <select value={tplDraft.mode} onChange={(e) => setTplDraft({ ...tplDraft, mode: e.target.value })}>
-                  {accountOptions.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-              <button className="btn-outline" onClick={() => setTplModalOpen(false)}>Cancel</button>
-              <button className="btn-primary" onClick={() => {
-                if (!tplDraft.label.trim() || tplDraft.amount <= 0) return;
-                setTemplates((prev) => [...prev, { id: "tpl" + Date.now(), ...tplDraft }]);
-                setTplDraft({ label: "", type: "spending", amount: 0, category: "Food", source: "Cash on Hand", destination: "Merchant / Store", mode: "Cash on Hand", person: "" });
+
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.82rem", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={tplOneTime}
+                onChange={(e) => setTplOneTime(e.target.checked)}
+              />
+              One-time purchase (log now, don&apos;t save template)
+            </label>
+          </div>
+
+          <div className="grid-2-tight" style={{ marginBottom: 12 }}>
+            <label className="field">
+              <span>{tplOneTime ? "Item / Note" : "Label"}</span>
+              <input
+                type="text"
+                value={tplDraft.label}
+                onChange={(e) => setTplDraft({ ...tplDraft, label: e.target.value })}
+                placeholder={tplOneTime ? "e.g. Hardware store bolt" : "e.g. Coffee (-₱50)"}
+              />
+            </label>
+            <label className="field">
+              <span>Amount (₱)</span>
+              <input
+                type="number"
+                value={tplDraft.amount || ""}
+                onChange={(e) => setTplDraft({ ...tplDraft, amount: Number(e.target.value) })}
+                placeholder="50"
+              />
+            </label>
+
+            {renderSelectWithOthers(
+              "Category",
+              "category",
+              ["Food", "Bills", "Transportation", "Salary", ...tags.categories],
+              "Custom category..."
+            )}
+            {renderSelectWithOthers(
+              "Source (Net Worth)",
+              "source",
+              accountOptions,
+              "Custom account / Cash on Hand..."
+            )}
+            {renderSelectWithOthers(
+              "Location",
+              "destination",
+              ["Merchant / Store", "Online", "Commute", ...tags.destinations],
+              "Custom location..."
+            )}
+            {renderSelectWithOthers(
+              "Mode of Payment",
+              "mode",
+              Array.from(new Set([...accountOptions, ...tags.modes])),
+              "Custom payment mode..."
+            )}
+          </div>
+
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.8rem", color: "var(--muted)", marginBottom: 14, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={tplSaveCustomTags}
+              onChange={(e) => setTplSaveCustomTags(e.target.checked)}
+            />
+            Save any &ldquo;Others&rdquo; values to my dropdown tags
+          </label>
+
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button type="button" className="btn-outline" onClick={() => setTplModalOpen(false)}>Cancel</button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                const resolvedCategory = (tplDraft.category === "__others__" ? tplOther.category : tplDraft.category).trim() || "Uncategorized";
+                const resolvedSource = (tplDraft.source === "__others__" ? tplOther.source : tplDraft.source).trim() || "Cash on Hand";
+                const resolvedDest = (tplDraft.destination === "__others__" ? tplOther.destination : tplDraft.destination).trim() || "Other";
+                const resolvedMode = (tplDraft.mode === "__others__" ? tplOther.mode : tplDraft.mode).trim() || resolvedSource;
+
+                if (tplDraft.amount <= 0) return;
+
+                if (tplSaveCustomTags) {
+                  setTags((prev) => ({
+                    categories: prev.categories.includes(resolvedCategory) ? prev.categories : [...prev.categories, resolvedCategory],
+                    sources: prev.sources.includes(resolvedSource) ? prev.sources : [...prev.sources, resolvedSource],
+                    destinations: prev.destinations.includes(resolvedDest) ? prev.destinations : [...prev.destinations, resolvedDest],
+                    modes: prev.modes.includes(resolvedMode) ? prev.modes : [...prev.modes, resolvedMode],
+                  }));
+                }
+
+                if (tplOneTime) {
+                  setTransactions((prev) => [
+                    {
+                      id: "tx" + Date.now(),
+                      date: activeDate,
+                      type: tplDraft.type,
+                      amount: tplDraft.amount,
+                      category: resolvedCategory,
+                      source: resolvedSource,
+                      destination: resolvedDest,
+                      mode: resolvedMode,
+                      person: tplDraft.person,
+                      note: tplDraft.label.trim() || resolvedCategory,
+                    },
+                    ...prev,
+                  ]);
+                  setSaveMsg(`Logged one-time ${tplDraft.type}: ${fmtPhp(tplDraft.amount)} (${resolvedSource})`);
+                } else {
+                  const label = tplDraft.label.trim() || `${resolvedCategory} (${tplDraft.type === "earning" ? "+" : "-"}${fmtPhp(tplDraft.amount)})`;
+                  setTemplates((prev) => [
+                    ...prev,
+                    {
+                      id: "tpl" + Date.now(),
+                      label,
+                      type: tplDraft.type,
+                      amount: tplDraft.amount,
+                      category: resolvedCategory,
+                      source: resolvedSource,
+                      destination: resolvedDest,
+                      mode: resolvedMode,
+                      person: tplDraft.person,
+                    },
+                  ]);
+                }
+
+                setTplDraft({
+                  label: "",
+                  type: "spending",
+                  amount: 0,
+                  category: "Food",
+                  source: "Cash on Hand",
+                  destination: "Merchant / Store",
+                  mode: "Cash on Hand",
+                  person: "",
+                });
+                setTplOther({ category: "", source: "", destination: "", mode: "" });
+                setTplOneTime(false);
                 setTplModalOpen(false);
-              }}>Save Template</button>
-            </div>
+              }}
+            >
+              {tplOneTime ? "Log One-Time Purchase" : "Save Template"}
+            </button>
           </div>
         </div>
-      )}
+      </div>
+    )}
 
       {/* Set Budget Modal */}
       {budgetModalOpen && (
