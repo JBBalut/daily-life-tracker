@@ -52,11 +52,10 @@ export interface Transaction {
   type: "earning" | "spending";
   amount: number;
   category: string;
-  source: string;
-  destination: string;
+  source: string; // Tied to Net Worth accounts (or "Cash on Hand")
+  destination: string; // Displayed as "Location"
   mode: string;
   person: string;
-  app: string;
   note: string;
 }
 
@@ -67,16 +66,16 @@ interface RecurringTemplate {
   amount: number;
   category: string;
   source: string;
-  destination: string;
+  destination: string; // Location
+  mode: string;
   person: string;
-  app: string;
 }
 
 interface PropertyItem { id: string; name: string; acquiredDate: string; acquiredValue: number; worth: number; }
 
 interface WatchItem { id: string; title: string; type: "Series" | "Movie" | "Anime" | "Book"; status: "To Watch" | "Watching" | "Done"; pages?: number; minutes?: number; episodes?: number; }
 interface PredItem { id: string; text: string; status: "..." | "YES" | "NO" | "LMAO"; }
-interface LoanItem { id: string; person: string; direction: "lent" | "borrowed"; amount: number; date: string; note: string; settled: boolean; }
+interface LoanItem { id: string; person: string; direction: "lent" | "borrowed"; amount: number; date: string; note: string; settled: boolean; account?: string; }
 
 const DEFAULT_WATCH: WatchItem[] = [];
 const DEFAULT_PREDS: PredItem[] = [];
@@ -109,18 +108,15 @@ const APP_OPTIONS = ["YouTube", "Facebook", "TikTok", "DaVinci Resolve", "Coding
 const DEFAULT_TAGS = {
   categories: [] as string[],
   sources: [] as string[],
-  destinations: [] as string[],
-  modes: [] as string[],
-  apps: [] as string[],
+  destinations: [] as string[], // Locations
+  modes: ["Cash on Hand"] as string[],
 };
 
-
-
 const RECURRING_TEMPLATES: RecurringTemplate[] = [
-  { id: "r1", label: "Monthly Salary (+₱18k)", type: "earning", amount: 18000, category: "Salary", source: "Landbank", destination: "Savings", person: "Employer", app: "BPI App" },
-  { id: "r2", label: "YouTube Premium (-₱186)", type: "spending", amount: 186, category: "Bills", source: "GCash", destination: "Online", person: "Google", app: "GCash" },
-  { id: "r3", label: "Google Drive 100GB (-₱169)", type: "spending", amount: 169, category: "Bills", source: "GCash", destination: "Online", person: "Google", app: "GCash" },
-  { id: "r4", label: "Tricycle Commute (-₱30)", type: "spending", amount: 30, category: "Transportation", source: "Cash", destination: "Commute", person: "Toda", app: "Cash (None)" },
+  { id: "r1", label: "Monthly Salary (+₱18k)", type: "earning", amount: 18000, category: "Salary", source: "Landbank", destination: "Savings", mode: "Landbank", person: "Employer" },
+  { id: "r2", label: "YouTube Premium (-₱186)", type: "spending", amount: 186, category: "Bills", source: "GCash", destination: "Online", mode: "GCash", person: "Google" },
+  { id: "r3", label: "Google Drive 100GB (-₱169)", type: "spending", amount: 169, category: "Bills", source: "GCash", destination: "Online", mode: "GCash", person: "Google" },
+  { id: "r4", label: "Tricycle Commute (-₱30)", type: "spending", amount: 30, category: "Transportation", source: "Cash on Hand", destination: "Commute", mode: "Cash on Hand", person: "Toda" },
 ];
 
 const Icon = {
@@ -139,7 +135,6 @@ function fmtPhp(n: number) {
   return "₱" + Math.round(n).toLocaleString("en-PH");
 }
 function fmtHours(mins: number) {
-
   return (mins / 60).toFixed(1) + "h";
 }
 function shiftDate(dateStr: string, delta: number) {
@@ -176,8 +171,8 @@ export default function ChartsDashboard() {
   const [tplModalOpen, setTplModalOpen] = useState(false);
   const [tplDraft, setTplDraft] = useState<Omit<RecurringTemplate, "id">>({
     label: "", type: "spending", amount: 0,
-    category: "Food", source: "Cash", destination: "Merchant / Store",
-    person: "", app: "Cash (None)",
+    category: "Food", source: "Cash on Hand", destination: "Merchant / Store",
+    mode: "Cash on Hand", person: "",
   });
   const [scrubberRange, setScrubberRange] = useState<"day" | "week" | "month">("week");
   const [scrubberMetric, setScrubberMetric] = useState<MetricKey>("sleep");
@@ -201,23 +196,36 @@ export default function ChartsDashboard() {
   const [txSearch, setTxSearch] = useState("");
   const [txFromDate, setTxFromDate] = useState("");
   const [txToDate, setTxToDate] = useState("");
+
+  // Lists state (Watchlist & Preds)
   const [watchList, setWatchList] = useState<WatchItem[]>(() => DEFAULT_WATCH);
   const [watchTitle, setWatchTitle] = useState("");
   const [watchType, setWatchType] = useState<WatchItem["type"]>("Movie");
-  const [watchPages, setWatchPages] = useState("");
-  const [watchMinutes, setWatchMinutes] = useState("");
-  const [watchEpisodes, setWatchEpisodes] = useState("");
+  const [watchSearch, setWatchSearch] = useState("");
+  const [editingWatchId, setEditingWatchId] = useState<string | null>(null);
+
+  const [preds, setPreds] = useState<PredItem[]>(() => DEFAULT_PREDS);
+  const [predText, setPredText] = useState("");
+  const [predSearch, setPredSearch] = useState("");
+  const [editingPredId, setEditingPredId] = useState<string | null>(null);
+
   const [cardChartModal, setCardChartModal] = useState<null | "sleep" | "time" | "money" | "habits">(null);
   const [modalRange, setModalRange] = useState<14 | 30 | 90>(14);
   const [chartAggMode, setChartAggMode] = useState<"sum" | "avg" | "pct">("sum");
   const [netWorthEditing, setNetWorthEditing] = useState(false);
-  const [preds, setPreds] = useState<PredItem[]>(() => DEFAULT_PREDS);
-  const [predText, setPredText] = useState("");
+
+  // Loans state
   const [loans, setLoans] = useState<LoanItem[]>(() => []);
   const [loanPerson, setLoanPerson] = useState("");
   const [loanAmount, setLoanAmount] = useState("");
   const [loanDir, setLoanDir] = useState<"lent" | "borrowed">("lent");
   const [loanNote, setLoanNote] = useState("");
+  const [loanAccount, setLoanAccount] = useState("Cash on Hand");
+  const [loanPayTarget, setLoanPayTarget] = useState<LoanItem | null>(null);
+  const [loanPayAmount, setLoanPayAmount] = useState("");
+  const [loanPayAccount, setLoanPayAccount] = useState("Cash on Hand");
+
+  // Properties state
   const [properties, setProperties] = useState<PropertyItem[]>(() => []);
   const [propName, setPropName] = useState("");
   const [propAcqDate, setPropAcqDate] = useState("");
@@ -238,8 +246,8 @@ export default function ChartsDashboard() {
   // Money form state
   const [txDraft, setTxDraft] = useState<Omit<Transaction, "id">>({
     date: "2026-12-30", type: "spending", amount: 0,
-    category: "Food", source: "GCash", destination: "Merchant / Store",
-    mode: "GCash", person: "", app: "GCash", note: "",
+    category: "Food", source: "Cash on Hand", destination: "Merchant / Store",
+    mode: "Cash on Hand", person: "", note: "",
   });
   const [newTagText, setNewTagText] = useState("");
   const [newTagGroup, setNewTagGroup] = useState<keyof typeof DEFAULT_TAGS>("categories");
@@ -252,6 +260,29 @@ export default function ChartsDashboard() {
   const [selectedDay, setSelectedDay] = useState<DayLog | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const accountOptions = useMemo(
+    () => Array.from(new Set(["Cash on Hand", ...Object.keys(accounts), ...tags.sources])),
+    [accounts, tags.sources]
+  );
+
+  const saveMoneyState = async (key: string, value: any, label: string) => {
+    if (supabase && session) {
+      const { error } = await supabase
+        .from("daily_life_tracker-user_state")
+        .upsert(
+          { user_id: session.user.id, state_key: key, state_value: value },
+          { onConflict: "user_id,state_key" }
+        );
+      if (error) {
+        setSaveMsg(`Failed to save ${label}: ${error.message}`);
+        return;
+      }
+      setSaveMsg(`${label} saved to Supabase`);
+    } else {
+      setSaveMsg(`${label} updated locally`);
+    }
+  };
 
   useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
   useEffect(() => {
@@ -291,9 +322,9 @@ export default function ChartsDashboard() {
       if (tx.data) {
         setTransactions(tx.data.map((t: any) => ({
           id: t.id, date: t.tx_date, type: t.direction === "in" ? "earning" : "spending",
-          amount: Number(t.amount), category: t.category, source: t.source || "Cash",
-          destination: t.location || "", mode: t.method || "Cash", person: t.brand || "",
-          app: t.method || "", note: t.item || "",
+          amount: Number(t.amount), category: t.category, source: t.source || "Cash on Hand",
+          destination: t.location || "", mode: t.method || "Cash on Hand", person: t.brand || "",
+          note: t.item || "",
         })));
       }
       if (md.data) {
@@ -308,11 +339,20 @@ export default function ChartsDashboard() {
       }
       if (us.data) {
         for (const row of us.data as { state_key: string; state_value: any }[]) {
-          if (row.state_key === "tags" && row.state_value && typeof row.state_value === "object") setTags({ ...DEFAULT_TAGS, ...row.state_value });
+          if (row.state_key === "tags" && row.state_value && typeof row.state_value === "object") {
+            const incoming = row.state_value;
+            setTags({
+              categories: Array.isArray(incoming.categories) ? incoming.categories : [],
+              sources: Array.isArray(incoming.sources) ? incoming.sources : [],
+              destinations: Array.isArray(incoming.destinations) ? incoming.destinations : [],
+              modes: Array.isArray(incoming.modes) ? incoming.modes : ["Cash on Hand"],
+            });
+          }
           else if (row.state_key === "accounts" && row.state_value && typeof row.state_value === "object") setAccounts(row.state_value);
           else if (row.state_key === "templates" && Array.isArray(row.state_value)) setTemplates(row.state_value);
           else if (row.state_key === "loans" && Array.isArray(row.state_value)) setLoans(row.state_value);
           else if (row.state_key === "props" && Array.isArray(row.state_value)) setProperties(row.state_value);
+          else if (row.state_key === "budgets" && row.state_value && typeof row.state_value === "object") setBudgets(row.state_value);
           else if (row.state_key === "watchList" && Array.isArray(row.state_value) && (!md.data || md.data.length === 0)) setWatchList(row.state_value);
           else if (row.state_key === "preds" && Array.isArray(row.state_value) && (!pr.data || pr.data.length === 0)) setPreds(row.state_value);
         }
@@ -331,13 +371,14 @@ export default function ChartsDashboard() {
       { user_id: uid, state_key: "templates", state_value: templates },
       { user_id: uid, state_key: "loans", state_value: loans },
       { user_id: uid, state_key: "props", state_value: properties },
+      { user_id: uid, state_key: "budgets", state_value: budgets },
       { user_id: uid, state_key: "watchList", state_value: watchList },
       { user_id: uid, state_key: "preds", state_value: preds },
     ];
     supabase.from("daily_life_tracker-user_state").upsert(rows, { onConflict: "user_id,state_key" }).then(({ error }) => {
       if (error) console.error("Failed to sync user state:", error);
     });
-  }, [session, tags, accounts, templates, loans, properties, watchList, preds]);
+  }, [session, tags, accounts, templates, loans, properties, budgets, watchList, preds]);
 
   useEffect(() => {
     const found = daysData.find((d) => d.date === activeDate);
@@ -358,8 +399,7 @@ export default function ChartsDashboard() {
       if (tab === "today" && e.key === "ArrowRight") setActiveDate((d) => shiftDate(d, 1));
     };
     window.addEventListener("keydown", onKey);
-  
-  return () => window.removeEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   const saveDraft = async () => {
@@ -444,9 +484,8 @@ export default function ChartsDashboard() {
       category: tpl.category,
       source: tpl.source,
       destination: tpl.destination,
-      mode: tpl.app === "Cash (None)" ? "Cash" : tpl.source,
+      mode: tpl.mode || tpl.source,
       person: tpl.person,
-      app: tpl.app,
       note: tpl.label,
     }, ...prev]);
   };
@@ -537,7 +576,7 @@ export default function ChartsDashboard() {
       if (txToDate && t.date > txToDate) return false;
       if (!txSearch.trim()) return true;
       const q = txSearch.toLowerCase();
-      return [t.category, t.source, t.destination, t.person, t.app, t.note, t.date].some((f) => (f || "").toLowerCase().includes(q));
+      return [t.category, t.source, t.destination, t.mode, t.person, t.note, t.date].some((f) => (f || "").toLowerCase().includes(q));
     });
   }, [transactions, txFromDate, txToDate, txSearch]);
 
@@ -1031,8 +1070,7 @@ export default function ChartsDashboard() {
 
   const counterBox = (label: string, key: "shower" | "defecate" | "cuomo" | "alcohol" | "shed") => {
     const val = Number(draft[key] || 0);
-  
-  return (
+    return (
       <div className="counter-box">
         <span>{label}</span>
         <div className="counter-row">
@@ -1044,6 +1082,37 @@ export default function ChartsDashboard() {
     );
   };
 
+  const addWatchItem = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!watchTitle.trim()) return;
+    const item: WatchItem = {
+      id: "w" + Date.now(),
+      title: watchTitle.trim(),
+      type: watchType,
+      status: "To Watch",
+    };
+    setWatchList((p) => [item, ...p]);
+    setWatchTitle("");
+  };
+
+  const filteredWatch = watchList.filter((w) => {
+    if (!watchSearch.trim()) return true;
+    const q = watchSearch.toLowerCase();
+    return w.title.toLowerCase().includes(q) || w.type.toLowerCase().includes(q) || w.status.toLowerCase().includes(q);
+  });
+
+  const addPredItem = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!predText.trim()) return;
+    setPreds((p) => [...p, { id: "p" + Date.now(), text: predText.trim(), status: "..." }]);
+    setPredText("");
+  };
+
+  const filteredPreds = preds.filter((pr) => {
+    if (!predSearch.trim()) return true;
+    const q = predSearch.toLowerCase();
+    return pr.text.toLowerCase().includes(q) || pr.status.toLowerCase().includes(q);
+  });
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1099,6 +1168,7 @@ export default function ChartsDashboard() {
       </div>
     );
   }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -1151,6 +1221,7 @@ export default function ChartsDashboard() {
 
       <main className="container">
         {importError && <div className="alert-error">{importError}</div>}
+        {saveMsg && <div className="toast" style={{ marginBottom: 14 }}>{saveMsg}</div>}
 
         {/* TODAY (APPLE HEALTH BENTO) */}
         {tab === "today" && (
@@ -1176,8 +1247,7 @@ export default function ChartsDashboard() {
               {MONTHS.map((m, i) => {
                 const mm = String(i + 1).padStart(2, "0");
                 const isActive = activeDate.startsWith(`${selectedYear}-${mm}`);
-              
-  return (
+                return (
                   <button
                     key={m}
                     type="button"
@@ -1189,7 +1259,6 @@ export default function ChartsDashboard() {
                 );
               })}
             </div>
-            {saveMsg && <div className="toast">{saveMsg}</div>}
 
             {/* ActivityWatch-style Mini Bar Scrubber */}
             <section className="card scrubber-card">
@@ -1216,8 +1285,7 @@ export default function ChartsDashboard() {
                   const val = Number(d[scrubberMetric] || 0);
                   const pct = val > 0 ? Math.max(10, Math.round((val / scrubberMax) * 100)) : 6;
                   const isSel = d.date === activeDate;
-                
-  return (
+                  return (
                     <button
                       key={d.date}
                       type="button"
@@ -1553,7 +1621,7 @@ export default function ChartsDashboard() {
                       <div key={t.id} className="line-item-row">
                         <div>
                           <b>{t.note || t.category}</b>
-                          <div className="sub">{t.category} · {t.source} → {t.destination} · {t.app}</div>
+                          <div className="sub">{t.category} · {t.source} → {t.destination}</div>
                         </div>
                         <span className={t.type === "earning" ? "amt-green" : "amt-red"}>
                           {t.type === "earning" ? "+" : "−"}{fmtPhp(t.amount)}
@@ -1573,12 +1641,12 @@ export default function ChartsDashboard() {
             <div className="page-header">
               <div>
                 <h1>Money, Accounts & Budgets</h1>
-                <p className="sub">Track balances per source, category budgets, recurring templates, and line items.</p>
+                <p className="sub">Source accounts tie directly to your Net Worth. Track budgets, templates, properties, and loans.</p>
               </div>
               <button className="btn-primary" onClick={() => setQuickModalOpen(true)}>+ New Transaction</button>
             </div>
 
-            {/* Net Worth & Account Balances (Customizable) */}
+            {/* Net Worth & Account Balances */}
             <section className="card">
               <div className="card-head">
                 <div>
@@ -1586,33 +1654,19 @@ export default function ChartsDashboard() {
                   <p className="sub">Edit base balances directly or manage accounts.</p>
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    className="btn-primary"
+                    onClick={async () => {
+                      await saveMoneyState("accounts", accounts, "Net Worth Accounts");
+                      setNetWorthEditing(false);
+                    }}
+                  >
+                    Save Net Worth
+                  </button>
                   {!netWorthEditing ? (
-                    <button className="btn-outline" onClick={() => setNetWorthEditing(true)}>Edit Net Worth</button>
+                    <button className="btn-outline" onClick={() => setNetWorthEditing(true)}>Edit Balances</button>
                   ) : (
                     <>
-                      <button
-                        className="btn-primary"
-                        onClick={async () => {
-                          if (supabase && session) {
-                            const uid = session.user.id;
-                            const { error } = await supabase.from("daily_life_tracker-user_state").upsert([
-                              { user_id: uid, state_key: "accounts", state_value: accounts },
-                              { user_id: uid, state_key: "props", state_value: properties },
-                              { user_id: uid, state_key: "loans", state_value: loans },
-                            ], { onConflict: "user_id,state_key" });
-                            if (error) {
-                              setSaveMsg(`Failed to save net worth: ${error.message}`);
-                              return;
-                            }
-                            setSaveMsg("Net worth saved to Supabase");
-                          } else {
-                            setSaveMsg("Net worth updated (sign in to save to Supabase)");
-                          }
-                          setNetWorthEditing(false);
-                        }}
-                      >
-                        Save Net Worth
-                      </button>
                       <button className="btn-ghost" onClick={() => setNetWorthEditing(false)}>Done</button>
                       <button className="btn-outline" onClick={() => { setNewAccName(""); setNewAccBal(""); setAccountModalOpen(true); }}>+ Add Account</button>
                     </>
@@ -1650,7 +1704,10 @@ export default function ChartsDashboard() {
             <section className="card">
               <div className="card-head">
                 <h3>Quick Recurring Templates (1-Click Log for {activeDate})</h3>
-                <button className="btn-outline" onClick={() => setTplModalOpen(true)}>+ New Template</button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button className="btn-outline" onClick={() => saveMoneyState("templates", templates, "Templates")}>Save Templates</button>
+                  <button className="btn-primary" onClick={() => setTplModalOpen(true)}>+ New Template</button>
+                </div>
               </div>
               <div className="chip-group">
                 {templates.map((tpl) => (
@@ -1702,7 +1759,10 @@ export default function ChartsDashboard() {
                   <h3>Budget Tracker</h3>
                   <p className="sub">Set monthly spending limits per category.</p>
                 </div>
-                <button type="button" className="btn-primary" onClick={() => setBudgetModalOpen(true)}>+ Set Limit</button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className="btn-outline" onClick={() => saveMoneyState("budgets", budgets, "Budgets")}>Save Budgets</button>
+                  <button type="button" className="btn-primary" onClick={() => setBudgetModalOpen(true)}>+ Set Limit</button>
+                </div>
               </div>
               <div className="budget-list">
                 {Object.entries(budgets).map(([cat, limit]) => {
@@ -1730,7 +1790,10 @@ export default function ChartsDashboard() {
                   <h3>Properties & Assets ({fmtPhp(properties.reduce((a, b) => a + (b.worth || 0), 0))})</h3>
                   <p className="sub">Included in your Total Net Worth above along with unpaid loans.</p>
                 </div>
-                <button type="button" className="btn-primary" onClick={() => setPropModalOpen(true)}>+ Add Property</button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className="btn-outline" onClick={() => saveMoneyState("props", properties, "Properties")}>Save Properties</button>
+                  <button type="button" className="btn-primary" onClick={() => setPropModalOpen(true)}>+ Add Property</button>
+                </div>
               </div>
               {properties.length > 0 && (
                 <div className="table-wrap">
@@ -1763,12 +1826,15 @@ export default function ChartsDashboard() {
                     You owe: <b style={{ color: "var(--red)" }}>{fmtPhp(loans.filter((l) => !l.settled && l.direction === "borrowed").reduce((a, b) => a + b.amount, 0))}</b>
                   </p>
                 </div>
-                <button type="button" className="btn-primary" onClick={() => setLoanModalOpen(true)}>+ Add Loan</button>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button type="button" className="btn-outline" onClick={() => saveMoneyState("loans", loans, "Loans")}>Save Loans</button>
+                  <button type="button" className="btn-primary" onClick={() => setLoanModalOpen(true)}>+ Add Loan</button>
+                </div>
               </div>
               {loans.length > 0 && (
                 <div className="table-wrap">
                   <table className="data-table">
-                    <thead><tr><th>Date</th><th>Type</th><th>Person</th><th>Amount</th><th>Note</th><th>Status</th><th></th></tr></thead>
+                    <thead><tr><th>Date</th><th>Type</th><th>Person</th><th>Amount</th><th>Account</th><th>Note</th><th>Status</th><th></th></tr></thead>
                     <tbody>
                       {loans.map((l) => (
                         <tr key={l.id} style={{ opacity: l.settled ? 0.55 : 1 }}>
@@ -1776,8 +1842,22 @@ export default function ChartsDashboard() {
                           <td><span className={`tag ${l.direction === "lent" ? "tag-green" : "tag-red"}`}>{l.direction === "lent" ? "Lent To" : "Borrowed"}</span></td>
                           <td><b>{l.person}</b></td>
                           <td>{fmtPhp(l.amount)}</td>
+                          <td>{l.account || "—"}</td>
                           <td>{l.note || "—"}</td>
                           <td>
+                            {!l.settled && (
+                              <button
+                                className="btn-outline"
+                                style={{ padding: "3px 8px", fontSize: "0.75rem", marginRight: 6 }}
+                                onClick={() => {
+                                  setLoanPayTarget(l);
+                                  setLoanPayAmount(String(l.amount));
+                                  setLoanPayAccount(l.account || accountOptions[0] || "Cash on Hand");
+                                }}
+                              >
+                                {l.direction === "lent" ? "Receive" : "Pay"}
+                              </button>
+                            )}
                             <button
                               className={`tag ${l.settled ? "tag-green" : "tag-red"}`}
                               style={{ border: "none", cursor: "pointer" }}
@@ -1793,21 +1873,21 @@ export default function ChartsDashboard() {
               )}
             </section>
 
-            {/* Customize Category, Source, Destination, Mode of Payment, App */}
+            {/* Customize Category, Source, Location, Mode of Payment */}
             <section className="card">
               <div className="card-head">
                 <div>
                   <h3>Customize Tags</h3>
-                  <p className="sub">Add or remove categories, sources, destinations, modes of payment, and apps.</p>
+                  <p className="sub">Add or remove categories, sources, locations, and modes of payment.</p>
                 </div>
+                <button type="button" className="btn-outline" onClick={() => saveMoneyState("tags", tags, "Tags")}>Save Tags</button>
               </div>
               <div className="seg-control" style={{ marginBottom: 12 }}>
                 {([
                   ["categories", "Category"],
                   ["sources", "Source"],
-                  ["destinations", "Destination"],
+                  ["destinations", "Location"],
                   ["modes", "Mode of Payment"],
-                  ["apps", "App"],
                 ] as [keyof typeof DEFAULT_TAGS, string][]).map(([k, lbl]) => (
                   <button key={k} type="button" className={`seg-btn ${newTagGroup === k ? "active" : ""}`} onClick={() => setNewTagGroup(k)}>
                     {lbl}
@@ -1851,7 +1931,7 @@ export default function ChartsDashboard() {
                 <div className="date-bar" style={{ flexWrap: "wrap" }}>
                   <input type="date" value={txFromDate} onChange={(e) => setTxFromDate(e.target.value)} title="From date" />
                   <input type="date" value={txToDate} onChange={(e) => setTxToDate(e.target.value)} title="To date" />
-                  <input type="text" value={txSearch} onChange={(e) => setTxSearch(e.target.value)} placeholder="Search note, category, person, app..." style={{ minWidth: 210 }} />
+                  <input type="text" value={txSearch} onChange={(e) => setTxSearch(e.target.value)} placeholder="Search note, category, person, location..." style={{ minWidth: 210 }} />
                   {(txFromDate || txToDate || txSearch) && (
                     <button className="btn-ghost" onClick={() => { setTxFromDate(""); setTxToDate(""); setTxSearch(""); }}>Clear</button>
                   )}
@@ -1859,7 +1939,7 @@ export default function ChartsDashboard() {
               </div>
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Category</th><th>Account → Dest</th><th>Mode</th><th>From/To</th><th>App</th><th>Note</th><th></th></tr></thead>
+                  <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Category</th><th>Account → Location</th><th>Mode</th><th>From/To</th><th>Note</th><th></th></tr></thead>
                   <tbody>
                     {filteredTx.map((t) => (
                       <tr key={t.id}>
@@ -1870,7 +1950,6 @@ export default function ChartsDashboard() {
                         <td>{t.source} → {t.destination}</td>
                         <td>{t.mode || "—"}</td>
                         <td>{t.person || "—"}</td>
-                        <td>{t.app}</td>
                         <td>{t.note || "—"}</td>
                         <td><button className="btn-ghost" onClick={() => setTransactions((p) => p.filter((x) => x.id !== t.id))}>✕</button></td>
                       </tr>
@@ -1951,32 +2030,29 @@ export default function ChartsDashboard() {
         {/* HIGHLIGHTS TAB */}
         {tab === "lists" && listsSub === "highlights" && (
           <div className="page-stack">
-            <div className="page-stack">
-              {yearDays.filter((d) => d.highlight && d.highlight.trim()).length === 0 ? (
-                <section className="card"><p className="sub">No highlights logged for {selectedYear} yet.</p></section>
-              ) : (
-                yearDays
-                  .filter((d) => d.highlight && d.highlight.trim())
-                  .sort((a, b) => b.date.localeCompare(a.date))
-                  .map((d) => {
-                    const items = d.highlight.split(/\n+/).map((s) => s.trim()).filter(Boolean);
-                  
-  return (
-                      <section key={d.date} className="card">
-                        <div className="card-head">
-                          <h3>{formatBigDay(d.date)}</h3>
-                          <button className="btn-outline" onClick={() => { setActiveDate(d.date); setTab("today"); }}>Edit</button>
-                        </div>
-                        <div className="chip-group">
-                          {items.map((hl, i) => (
-                            <span key={i} className="chip active" style={{ cursor: "default" }}>{hl}</span>
-                          ))}
-                        </div>
-                      </section>
-                    );
-                  })
-              )}
-            </div>
+            {yearDays.filter((d) => d.highlight && d.highlight.trim()).length === 0 ? (
+              <section className="card"><p className="sub">No highlights logged for {selectedYear} yet.</p></section>
+            ) : (
+              yearDays
+                .filter((d) => d.highlight && d.highlight.trim())
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .map((d) => {
+                  const items = d.highlight.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+                  return (
+                    <section key={d.date} className="card">
+                      <div className="card-head">
+                        <h3>{formatBigDay(d.date)}</h3>
+                        <button className="btn-outline" onClick={() => { setActiveDate(d.date); setTab("today"); }}>Edit</button>
+                      </div>
+                      <div className="chip-group">
+                        {items.map((hl, i) => (
+                          <span key={i} className="chip active" style={{ cursor: "default" }}>{hl}</span>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })
+            )}
           </div>
         )}
 
@@ -1989,73 +2065,121 @@ export default function ChartsDashboard() {
                   <h3>Watchlist &amp; Reading</h3>
                   <p className="sub">{watchList.length} items · {watchList.filter((w) => w.status === "Done").length} completed</p>
                 </div>
+                <input
+                  type="text"
+                  value={watchSearch}
+                  onChange={(e) => setWatchSearch(e.target.value)}
+                  placeholder="Search watchlist..."
+                  style={{ minWidth: 180 }}
+                />
               </div>
-              <div className="date-bar" style={{ flexWrap: "wrap", gap: 8 }}>
-                <input type="text" value={watchTitle} onChange={(e) => setWatchTitle(e.target.value)} placeholder="Title..." style={{ minWidth: 180, flex: 1 }} />
-                <select value={watchType} onChange={(e) => setWatchType(e.target.value as WatchItem["type"])} style={{ padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
+              <form className="date-bar" style={{ flexWrap: "wrap", gap: 8 }} onSubmit={addWatchItem}>
+                <input
+                  type="text"
+                  value={watchTitle}
+                  onChange={(e) => setWatchTitle(e.target.value)}
+                  placeholder="Title (press Enter to add)..."
+                  style={{ minWidth: 180, flex: 1 }}
+                />
+                <select value={watchType} onChange={(e) => setWatchType(e.target.value as WatchItem["type"])}>
                   <option value="Series">Series</option>
                   <option value="Movie">Movie</option>
                   <option value="Anime">Anime</option>
                   <option value="Book">Book</option>
                 </select>
-                {watchType === "Book" && (
-                  <input type="number" min={0} value={watchPages} onChange={(e) => setWatchPages(e.target.value)} placeholder="Pages" style={{ width: 95 }} />
-                )}
-                {(watchType === "Movie" || watchType === "Series" || watchType === "Anime") && (
-                  <input type="number" min={0} value={watchMinutes} onChange={(e) => setWatchMinutes(e.target.value)} placeholder="Minutes" style={{ width: 95 }} />
-                )}
-                {(watchType === "Series" || watchType === "Anime") && (
-                  <input type="number" min={0} value={watchEpisodes} onChange={(e) => setWatchEpisodes(e.target.value)} placeholder="Episodes" style={{ width: 95 }} />
-                )}
-                <button className="btn-primary" onClick={() => {
-                  if (!watchTitle.trim()) return;
-                  const item: WatchItem = {
-                    id: "w" + Date.now(),
-                    title: watchTitle.trim(),
-                    type: watchType,
-                    status: "To Watch",
-                    ...(watchType === "Book" && watchPages ? { pages: Number(watchPages) } : {}),
-                    ...(watchType !== "Book" && watchMinutes ? { minutes: Number(watchMinutes) } : {}),
-                    ...((watchType === "Series" || watchType === "Anime") && watchEpisodes ? { episodes: Number(watchEpisodes) } : {}),
-                  };
-                  setWatchList((p) => [item, ...p]);
-                  setWatchTitle("");
-                  setWatchPages("");
-                  setWatchMinutes("");
-                  setWatchEpisodes("");
-                }}>+ Add</button>
-              </div>
+                <button type="submit" className="btn-primary">+ Add</button>
+              </form>
             </section>
             <section className="card">
               <div className="table-wrap">
                 <table className="data-table">
-                  <thead><tr><th>Title</th><th>Type</th><th>Details</th><th>Status</th><th></th></tr></thead>
+                  <thead><tr><th>Title</th><th>Type</th><th>Episodes / Pages / Min</th><th>Status</th><th></th></tr></thead>
                   <tbody>
-                    {watchList.map((w) => (
-                      <tr key={w.id}>
-                        <td><b>{w.title}</b></td>
-                        <td><span className="tag">{w.type}</span></td>
-                        <td className="sub">
-                          {[
-                            w.pages ? `${w.pages} pages` : null,
-                            w.episodes ? `${w.episodes} eps` : null,
-                            w.minutes ? `${w.minutes} min` : null,
-                          ].filter(Boolean).join(" · ") || "—"}
-                        </td>
-                        <td>
-                          <button
-                            className={`tag ${w.status === "Done" ? "tag-green" : "tag-red"}`}
-                            style={{ border: "none", cursor: "pointer" }}
-                            onClick={() => {
-                              const order: WatchItem["status"][] = ["To Watch", "Watching", "Done"];
-                              const next = order[(order.indexOf(w.status) + 1) % order.length];
-                              setWatchList((p) => p.map((x) => x.id === w.id ? { ...x, status: next } : x));
-                            }}
-                          >{w.status}</button>
-                        </td>
-                        <td><button className="btn-ghost" onClick={() => setWatchList((p) => p.filter((x) => x.id !== w.id))}>✕</button></td>
-                      </tr>
-                    ))}
+                    {filteredWatch.map((w) => {
+                      const isEdit = editingWatchId === w.id;
+                      return (
+                        <tr key={w.id}>
+                          <td>
+                            {isEdit ? (
+                              <input
+                                className="cell-input wide"
+                                value={w.title}
+                                onChange={(e) => setWatchList((p) => p.map((x) => (x.id === w.id ? { ...x, title: e.target.value } : x)))}
+                              />
+                            ) : (
+                              <b onClick={() => setEditingWatchId(w.id)} style={{ cursor: "pointer" }}>{w.title}</b>
+                            )}
+                          </td>
+                          <td>
+                            {isEdit ? (
+                              <select
+                                value={w.type}
+                                onChange={(e) => setWatchList((p) => p.map((x) => (x.id === w.id ? { ...x, type: e.target.value as WatchItem["type"] } : x)))}
+                              >
+                                <option value="Series">Series</option>
+                                <option value="Movie">Movie</option>
+                                <option value="Anime">Anime</option>
+                                <option value="Book">Book</option>
+                              </select>
+                            ) : (
+                              <span className="tag">{w.type}</span>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              {(w.type === "Series" || w.type === "Anime") && (
+                                <input
+                                  className="cell-input"
+                                  type="number"
+                                  min={0}
+                                  placeholder="Eps"
+                                  value={w.episodes ?? ""}
+                                  onChange={(e) => setWatchList((p) => p.map((x) => (x.id === w.id ? { ...x, episodes: e.target.value === "" ? undefined : Number(e.target.value) } : x)))}
+                                />
+                              )}
+                              {w.type === "Book" ? (
+                                <input
+                                  className="cell-input"
+                                  type="number"
+                                  min={0}
+                                  placeholder="Pages"
+                                  value={w.pages ?? ""}
+                                  onChange={(e) => setWatchList((p) => p.map((x) => (x.id === w.id ? { ...x, pages: e.target.value === "" ? undefined : Number(e.target.value) } : x)))}
+                                />
+                              ) : (
+                                <input
+                                  className="cell-input"
+                                  type="number"
+                                  min={0}
+                                  placeholder="Min"
+                                  value={w.minutes ?? ""}
+                                  onChange={(e) => setWatchList((p) => p.map((x) => (x.id === w.id ? { ...x, minutes: e.target.value === "" ? undefined : Number(e.target.value) } : x)))}
+                                />
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <button
+                              className={`tag ${w.status === "Done" ? "tag-green" : "tag-red"}`}
+                              style={{ border: "none", cursor: "pointer" }}
+                              onClick={() => {
+                                const order: WatchItem["status"][] = ["To Watch", "Watching", "Done"];
+                                const next = order[(order.indexOf(w.status) + 1) % order.length];
+                                setWatchList((p) => p.map((x) => x.id === w.id ? { ...x, status: next } : x));
+                              }}
+                            >{w.status}</button>
+                          </td>
+                          <td>
+                            {isEdit ? (
+                              <button className="btn-ghost" onClick={() => setEditingWatchId(null)}>Done</button>
+                            ) : (
+                              <button className="btn-ghost" onClick={() => setEditingWatchId(w.id)}>Edit</button>
+                            )}
+                            <button className="btn-ghost" onClick={() => setWatchList((p) => p.filter((x) => x.id !== w.id))}>✕</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2079,31 +2203,30 @@ export default function ChartsDashboard() {
                 <select value={newTagGroup} onChange={(e) => setNewTagGroup(e.target.value as keyof typeof DEFAULT_TAGS)} style={{ padding: "8px 10px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface)", color: "var(--text)" }}>
                   <option value="categories">Categories</option>
                   <option value="sources">Sources</option>
-                  <option value="destinations">Destinations</option>
+                  <option value="destinations">Locations</option>
                   <option value="modes">Payment Modes</option>
-                  <option value="apps">Apps</option>
                 </select>
-                <input type="text" value={newTagText} onChange={(e) => setNewTagText(e.target.value)} placeholder="New tag name..." style={{ minWidth: 200 }} />
-                <button className="btn-primary" onClick={() => {
-                  const val = newTagText.trim();
-                  if (!val) return;
-                  setTags((prev) => ({
-                    ...prev,
-                    [newTagGroup]: prev[newTagGroup].includes(val) ? prev[newTagGroup] : [...prev[newTagGroup], val],
-                  }));
-                  setNewTagText("");
-                }}>+ Add Tag</button>
+                <input
+                  type="text"
+                  value={newTagText}
+                  onChange={(e) => setNewTagText(e.target.value)}
+                  placeholder="New tag name..."
+                  style={{ minWidth: 200 }}
+                  onKeyDown={(e) => { if (e.key === "Enter") addCustomTag(); }}
+                />
+                <button className="btn-primary" onClick={addCustomTag}>+ Add Tag</button>
               </div>
 
               <div className="grid-2-wide">
-                {(["categories", "sources", "destinations", "modes", "apps"] as (keyof typeof DEFAULT_TAGS)[]).map((grp) => {
+                {(["categories", "sources", "destinations", "modes"] as (keyof typeof DEFAULT_TAGS)[]).map((grp) => {
                   const list = tags[grp] || [];
+                  const display = grp === "destinations" ? "Locations" : grp;
                   return (
                   <div key={grp} style={{ padding: 12, borderRadius: 10, border: "1px solid var(--border)" }}>
-                    <strong style={{ textTransform: "capitalize", display: "block", marginBottom: 8 }}>{grp} ({list.length})</strong>
+                    <strong style={{ textTransform: "capitalize", display: "block", marginBottom: 8 }}>{display} ({list.length})</strong>
                     <div className="chip-group">
                       {list.length === 0 ? (
-                        <span className="sub">No {grp} yet.</span>
+                        <span className="sub">No {display.toLowerCase()} yet.</span>
                       ) : list.map((item) => (
                         <span key={item} className="tag" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                           {item}
@@ -2129,42 +2252,75 @@ export default function ChartsDashboard() {
         {/* PREDS TAB */}
         {tab === "lists" && listsSub === "preds" && (
           <div className="page-stack">
-            <div className="page-header">
-              <div className="date-bar" style={{ flexWrap: "wrap" }}>
-                <input type="text" value={predText} onChange={(e) => setPredText(e.target.value)} placeholder="New prediction..." style={{ minWidth: 220 }} />
-                <button className="btn-primary" onClick={() => {
-                  if (!predText.trim()) return;
-                  setPreds((p) => [...p, { id: "p" + Date.now(), text: predText.trim(), status: "..." }]);
-                  setPredText("");
-                }}>+ Add</button>
-              </div>
-            </div>
             <section className="card">
-              {preds.length === 0 ? (
-                <p className="sub">No predictions yet for {selectedYear}. Add one above to get started.</p>
+              <div className="card-head">
+                <h3>Predictions ({preds.length})</h3>
+                <input
+                  type="text"
+                  value={predSearch}
+                  onChange={(e) => setPredSearch(e.target.value)}
+                  placeholder="Search predictions..."
+                  style={{ minWidth: 180 }}
+                />
+              </div>
+              <form className="date-bar" style={{ flexWrap: "wrap", gap: 8 }} onSubmit={addPredItem}>
+                <input
+                  type="text"
+                  value={predText}
+                  onChange={(e) => setPredText(e.target.value)}
+                  placeholder="New prediction (press Enter to add)..."
+                  style={{ minWidth: 220, flex: 1 }}
+                />
+                <button type="submit" className="btn-primary">+ Add</button>
+              </form>
+            </section>
+            <section className="card">
+              {filteredPreds.length === 0 ? (
+                <p className="sub">No matching predictions for {selectedYear}.</p>
               ) : (
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead><tr><th>#</th><th>Prediction</th><th>Status</th><th></th></tr></thead>
                     <tbody>
-                      {preds.map((pr, idx) => (
-                        <tr key={pr.id}>
-                          <td>{idx + 1}</td>
-                          <td><b>{pr.text}</b></td>
-                          <td>
-                            <button
-                              className={`tag ${pr.status === "YES" ? "tag-green" : "tag-red"}`}
-                              style={{ border: "none", cursor: "pointer" }}
-                              onClick={() => {
-                                const order: PredItem["status"][] = ["...", "YES", "NO", "LMAO"];
-                                const next = order[(order.indexOf(pr.status) + 1) % order.length];
-                                setPreds((p) => p.map((x) => x.id === pr.id ? { ...x, status: next } : x));
-                              }}
-                            >{pr.status}</button>
-                          </td>
-                          <td><button className="btn-ghost" onClick={() => setPreds((p) => p.filter((x) => x.id !== pr.id))}>✕</button></td>
-                        </tr>
-                      ))}
+                      {filteredPreds.map((pr, idx) => {
+                        const isEdit = editingPredId === pr.id;
+                        return (
+                          <tr key={pr.id}>
+                            <td>{idx + 1}</td>
+                            <td>
+                              {isEdit ? (
+                                <input
+                                  className="cell-input wide"
+                                  style={{ width: "100%" }}
+                                  value={pr.text}
+                                  onChange={(e) => setPreds((p) => p.map((x) => (x.id === pr.id ? { ...x, text: e.target.value } : x)))}
+                                />
+                              ) : (
+                                <b onClick={() => setEditingPredId(pr.id)} style={{ cursor: "pointer" }}>{pr.text}</b>
+                              )}
+                            </td>
+                            <td>
+                              <button
+                                className={`tag ${pr.status === "YES" ? "tag-green" : "tag-red"}`}
+                                style={{ border: "none", cursor: "pointer" }}
+                                onClick={() => {
+                                  const order: PredItem["status"][] = ["...", "YES", "NO", "LMAO"];
+                                  const next = order[(order.indexOf(pr.status) + 1) % order.length];
+                                  setPreds((p) => p.map((x) => x.id === pr.id ? { ...x, status: next } : x));
+                                }}
+                              >{pr.status}</button>
+                            </td>
+                            <td>
+                              {isEdit ? (
+                                <button className="btn-ghost" onClick={() => setEditingPredId(null)}>Done</button>
+                              ) : (
+                                <button className="btn-ghost" onClick={() => setEditingPredId(pr.id)}>Edit</button>
+                              )}
+                              <button className="btn-ghost" onClick={() => setPreds((p) => p.filter((x) => x.id !== pr.id))}>✕</button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2376,7 +2532,7 @@ export default function ChartsDashboard() {
                   </section>
                 </div>
 
-                {/* Annual Breakdown Charts (Stacked Bars, Pies, Donut & Table) */}
+                {/* Annual Breakdown Charts */}
                 <div className="grid-2-wide">
                   <section className="card">
                     <h3>
@@ -2553,7 +2709,6 @@ export default function ChartsDashboard() {
                   </ResponsiveContainer>
                 </section>
 
-                {/* Spreadsheet-Hybrid Inline Editable Table */}
                 <section className="card">
                   <div className="card-head">
                     <h3>{MONTHS[selectedMonthIdx]} Spreadsheet-Hybrid Table (Edit any cell directly)</h3>
@@ -2677,7 +2832,7 @@ export default function ChartsDashboard() {
         </div>
       )}
 
-      {/* Add Template Modal */}
+      {/* Add Template Modal (Dropdowns everywhere, no App field) */}
       {tplModalOpen && (
         <div className="modal-backdrop" onClick={() => setTplModalOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -2690,19 +2845,53 @@ export default function ChartsDashboard() {
               <button className={`seg-btn ${tplDraft.type === "earning" ? "active" : ""}`} onClick={() => setTplDraft({ ...tplDraft, type: "earning" })}>Earning</button>
             </div>
             <div className="grid-2-tight" style={{ marginBottom: 12 }}>
-              <label className="field"><span>Label</span><input type="text" value={tplDraft.label} onChange={(e) => setTplDraft({ ...tplDraft, label: e.target.value })} placeholder="e.g. Coffee (-₱50)" /></label>
-              <label className="field"><span>Amount (₱)</span><input type="number" value={tplDraft.amount || ""} onChange={(e) => setTplDraft({ ...tplDraft, amount: Number(e.target.value) })} placeholder="50" /></label>
-              <label className="field"><span>Category</span><input type="text" value={tplDraft.category} onChange={(e) => setTplDraft({ ...tplDraft, category: e.target.value })} /></label>
-              <label className="field"><span>Source</span><input type="text" value={tplDraft.source} onChange={(e) => setTplDraft({ ...tplDraft, source: e.target.value })} /></label>
-              <label className="field"><span>Destination</span><input type="text" value={tplDraft.destination} onChange={(e) => setTplDraft({ ...tplDraft, destination: e.target.value })} /></label>
-              <label className="field"><span>App Used</span><input type="text" value={tplDraft.app} onChange={(e) => setTplDraft({ ...tplDraft, app: e.target.value })} /></label>
+              <label className="field">
+                <span>Label</span>
+                <input type="text" value={tplDraft.label} onChange={(e) => setTplDraft({ ...tplDraft, label: e.target.value })} placeholder="e.g. Coffee (-₱50)" />
+              </label>
+              <label className="field">
+                <span>Amount (₱)</span>
+                <input type="number" value={tplDraft.amount || ""} onChange={(e) => setTplDraft({ ...tplDraft, amount: Number(e.target.value) })} placeholder="50" />
+              </label>
+              <label className="field">
+                <span>Category</span>
+                <select value={tplDraft.category} onChange={(e) => setTplDraft({ ...tplDraft, category: e.target.value })}>
+                  {Array.from(new Set([tplDraft.category, ...tags.categories])).filter(Boolean).map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Source (Net Worth Account)</span>
+                <select value={tplDraft.source} onChange={(e) => setTplDraft({ ...tplDraft, source: e.target.value })}>
+                  {accountOptions.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Location</span>
+                <select value={tplDraft.destination} onChange={(e) => setTplDraft({ ...tplDraft, destination: e.target.value })}>
+                  {Array.from(new Set([tplDraft.destination, ...tags.destinations])).filter(Boolean).map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>Mode of Payment</span>
+                <select value={tplDraft.mode} onChange={(e) => setTplDraft({ ...tplDraft, mode: e.target.value })}>
+                  {accountOptions.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
             </div>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button className="btn-outline" onClick={() => setTplModalOpen(false)}>Cancel</button>
               <button className="btn-primary" onClick={() => {
                 if (!tplDraft.label.trim() || tplDraft.amount <= 0) return;
                 setTemplates((prev) => [...prev, { id: "tpl" + Date.now(), ...tplDraft }]);
-                setTplDraft({ label: "", type: "spending", amount: 0, category: "Food", source: "Cash", destination: "Merchant / Store", person: "", app: "Cash (None)" });
+                setTplDraft({ label: "", type: "spending", amount: 0, category: "Food", source: "Cash on Hand", destination: "Merchant / Store", mode: "Cash on Hand", person: "" });
                 setTplModalOpen(false);
               }}>Save Template</button>
             </div>
@@ -2768,6 +2957,14 @@ export default function ChartsDashboard() {
             <div className="grid-2-tight" style={{ marginBottom: 14 }}>
               <label className="field"><span>Person</span><input type="text" value={loanPerson} onChange={(e) => setLoanPerson(e.target.value)} placeholder="Name..." autoFocus /></label>
               <label className="field"><span>Amount (₱)</span><input type="number" value={loanAmount} onChange={(e) => setLoanAmount(e.target.value)} placeholder="1000" /></label>
+              <label className="field">
+                <span>Linked Net Worth Account</span>
+                <select value={loanAccount} onChange={(e) => setLoanAccount(e.target.value)}>
+                  {accountOptions.map((acc) => (
+                    <option key={acc} value={acc}>{acc}</option>
+                  ))}
+                </select>
+              </label>
               <label className="field"><span>Note</span><input type="text" value={loanNote} onChange={(e) => setLoanNote(e.target.value)} placeholder="Reason..." /></label>
             </div>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
@@ -2775,9 +2972,81 @@ export default function ChartsDashboard() {
               <button className="btn-primary" onClick={() => {
                 const amt = Number(loanAmount);
                 if (!loanPerson.trim() || !amt || amt <= 0) return;
-                setLoans((p) => [{ id: "ln" + Date.now(), person: loanPerson.trim(), direction: loanDir, amount: amt, date: activeDate, note: loanNote.trim(), settled: false }, ...p]);
+                setLoans((p) => [{ id: "ln" + Date.now(), person: loanPerson.trim(), direction: loanDir, amount: amt, date: activeDate, note: loanNote.trim(), settled: false, account: loanAccount }, ...p]);
                 setLoanPerson(""); setLoanAmount(""); setLoanNote(""); setLoanModalOpen(false);
               }}>Save Loan</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Loan Payment / Decrease Modal */}
+      {loanPayTarget && (
+        <div className="modal-backdrop" onClick={() => setLoanPayTarget(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="card-head">
+              <h3>{loanPayTarget.direction === "lent" ? "Receive Loan Payment" : "Pay Loan"} — {loanPayTarget.person}</h3>
+              <button className="btn-ghost" onClick={() => setLoanPayTarget(null)}>✕</button>
+            </div>
+            <p className="sub" style={{ marginBottom: 12 }}>
+              Remaining balance: <b>{fmtPhp(loanPayTarget.amount)}</b>
+            </p>
+            <div className="grid-2-tight" style={{ marginBottom: 14 }}>
+              <label className="field">
+                <span>Amount to Decrease (₱)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={loanPayTarget.amount}
+                  value={loanPayAmount}
+                  onChange={(e) => setLoanPayAmount(e.target.value)}
+                  autoFocus
+                />
+              </label>
+              <label className="field">
+                <span>{loanPayTarget.direction === "lent" ? "Deposit To Account" : "Deduct From Account"}</span>
+                <select value={loanPayAccount} onChange={(e) => setLoanPayAccount(e.target.value)}>
+                  {accountOptions.map((acc) => (
+                    <option key={acc} value={acc}>{acc}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button className="btn-outline" onClick={() => setLoanPayTarget(null)}>Cancel</button>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  const amt = Number(loanPayAmount);
+                  if (!amt || amt <= 0) return;
+                  const remaining = Math.max(0, loanPayTarget.amount - amt);
+                  setLoans((prev) =>
+                    prev.map((x) =>
+                      x.id === loanPayTarget.id
+                        ? { ...x, amount: remaining, settled: remaining === 0 }
+                        : x
+                    )
+                  );
+                  setTransactions((prev) => [
+                    {
+                      id: "tx" + Date.now(),
+                      date: activeDate,
+                      type: loanPayTarget.direction === "lent" ? "earning" : "spending",
+                      amount: amt,
+                      category: "Loan Payment",
+                      source: loanPayAccount,
+                      destination: loanPayTarget.person,
+                      mode: loanPayAccount,
+                      person: loanPayTarget.person,
+                      note: `${loanPayTarget.direction === "lent" ? "Repayment from" : "Payment to"} ${loanPayTarget.person}`,
+                    },
+                    ...prev,
+                  ]);
+                  setLoanPayTarget(null);
+                }}
+              >
+                Confirm &amp; Update Net Worth
+              </button>
             </div>
           </div>
         </div>
@@ -2846,46 +3115,40 @@ export default function ChartsDashboard() {
               <label className="field">
                 <span>Category</span>
                 <select value={txDraft.category} onChange={(e) => setTxDraft({ ...txDraft, category: e.target.value })}>
-                  {tags.categories.map((c) => <option key={c} value={c}>{c}</option>)}
+                  {Array.from(new Set([txDraft.category, ...tags.categories])).filter(Boolean).map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </label>
               <label className="field">
                 <span>{txDraft.type === "spending" ? "Deduct From Account" : "Add To Account"}</span>
                 <select value={txDraft.source} onChange={(e) => setTxDraft({ ...txDraft, source: e.target.value })}>
-                  {Array.from(new Set([...Object.keys(accounts), ...tags.sources])).map((s) => (
+                  {accountOptions.map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
               </label>
               <label className="field">
-                <span>Destination</span>
+                <span>Location</span>
                 <select value={txDraft.destination} onChange={(e) => setTxDraft({ ...txDraft, destination: e.target.value })}>
-                  {tags.destinations.map((d) => <option key={d} value={d}>{d}</option>)}
+                  {Array.from(new Set([txDraft.destination, ...tags.destinations])).filter(Boolean).map((d) => <option key={d} value={d}>{d}</option>)}
                 </select>
               </label>
               <label className="field">
                 <span>Mode of Payment</span>
                 <select value={txDraft.mode} onChange={(e) => setTxDraft({ ...txDraft, mode: e.target.value })}>
-                  {(tags.modes || []).map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              </label>
-              <label className="field">
-                <span>Application Used</span>
-                <select value={txDraft.app} onChange={(e) => setTxDraft({ ...txDraft, app: e.target.value })}>
-                  {tags.apps.map((a) => <option key={a} value={a}>{a}</option>)}
+                  {accountOptions.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>
             </div>
 
             <div className="add-tag-row">
               <div className="seg-control">
-                {(["categories", "sources", "destinations", "modes", "apps"] as (keyof typeof DEFAULT_TAGS)[]).map((g) => (
+                {(["categories", "sources", "destinations", "modes"] as (keyof typeof DEFAULT_TAGS)[]).map((g) => (
                   <button key={g} className={`seg-btn ${newTagGroup === g ? "active" : ""}`} onClick={() => setNewTagGroup(g)}>
-                    {g === "modes" ? "mode of payment" : g}
+                    {g === "modes" ? "mode of payment" : g === "destinations" ? "location" : g}
                   </button>
                 ))}
               </div>
-              <input type="text" value={newTagText} onChange={(e) => setNewTagText(e.target.value)} placeholder="New tag..." />
+              <input type="text" value={newTagText} onChange={(e) => setNewTagText(e.target.value)} placeholder="New tag..." onKeyDown={(e) => { if (e.key === "Enter") addCustomTag(); }} />
               <button className="btn-outline" onClick={addCustomTag}>+ Add</button>
             </div>
 
